@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icones/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icones/icone-192.png">
 <link rel="manifest" href="manifest.json">
-<meta name="app-version" content="2026-11-28.1">
+<meta name="app-version" content="2026-11-28.2">
 <title>Cloach</title>
 <style>
   /* ---------- Couleurs (clair / sombre) ---------- */
@@ -160,8 +160,12 @@
   .etat-alerte { color:var(--alerte); }
   .avis { margin:12px 0 4px; padding:12px; border-radius:12px; border:1px solid var(--border); }
   .avis .verdict { font-weight:700; }
-  .avis-coach { margin-top:8px; padding:8px 10px; border-radius:10px; background:var(--accent-doux); font-size:.88rem; line-height:1.45; white-space:pre-line; }
-  .avis-coach b { display:block; font-size:.78rem; color:var(--muted); font-weight:600; margin-bottom:2px; }
+  .avis-coach { margin-top:8px; padding:8px 10px; border-radius:10px; background:var(--accent-doux); font-size:.88rem; line-height:1.45; }
+  .avis-coach .titre-avis { display:block; font-size:.78rem; color:var(--muted); font-weight:600; margin-bottom:2px; }
+  .texte-coach p { margin:0 0 8px; }
+  .texte-coach p:last-child, .texte-coach ul:last-child { margin-bottom:0; }
+  .texte-coach ul { margin:0 0 8px; padding-left:18px; }
+  .texte-coach li { margin:2px 0; }
   .lien-avis { display:inline-block; margin-top:6px; font-size:.85rem; color:var(--accent); font-weight:600; text-decoration:none; }
   .demande-avis summary { list-style:none; cursor:pointer; }
   .demande-avis summary::-webkit-details-marker { display:none; }
@@ -1439,6 +1443,23 @@ document.addEventListener('click', (e) => {
     seance: lien.dataset.avisSeance || null, question: question.slice(0, 1000) };
   modifier(() => { etat.demandeCoach = demande; });
 });
+// Texte écrit par Claude (avis, analyses) : markdown simple, échappé d'abord. Paragraphes (ligne vide),
+// **gras**, listes à tirets (« - » ou « • ») ; le reste en texte brut.
+function texteCoach(texte) {
+  const enLigne = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+  return String(texte || '').trim().split(/\n\s*\n/).map((bloc) => {
+    const lignes = bloc.split('\n').map((l) => l.trim()).filter(Boolean);
+    let html = '', liste = [];
+    const fermer = () => { if (liste.length) { html += `<ul>${liste.map((x) => `<li>${enLigne(x)}</li>`).join('')}</ul>`; liste = []; } };
+    for (const l of lignes) {
+      const puce = l.match(/^[-•*]\s+(.*)$/);
+      if (puce) liste.push(puce[1]);
+      else { fermer(); html += `<p>${enLigne(l.replace(/^#+\s*/, ''))}</p>`; }
+    }
+    fermer();
+    return html;
+  }).join('');
+}
 const brouillonsAvis = {};
 function htmlAvisCoach(idActivite, a, s) {
   const avis = etat.avisSeances?.[idActivite || `seance:${s?.id}`];
@@ -1450,7 +1471,7 @@ function htmlAvisCoach(idActivite, a, s) {
   const demande = (titre) => `<details class="demande-avis" ${brouillon ? 'open' : ''}><summary class="lien-avis">${titre}</summary>
     <textarea maxlength="1000" aria-label="Ta question en plus" placeholder="Ta question en plus (facultatif) : jambes lourdes, allure trop dure, douleur au genou…">${esc(brouillon)}</textarea>
     <a class="btn secondaire" href="${esc(lienClaude(complete))}" data-question-avis="${esc(question)}" data-avis-activite="${esc(a?.id || idActivite || '')}" data-avis-seance="${esc((s || toutesSeances().find((x) => x.activite && x.activite === (a?.id || idActivite)))?.id || '')}" target="_blank" rel="noopener">Ouvrir Claude ›</a></details>`;
-  if (avis) return `<div class="avis-coach"><b>Avis du coach · ${esc(dateLisible(avis.date, false))}</b>${esc(avis.texte)}</div>${demande('🗣️ Reparler de cette séance avec le coach')}`;
+  if (avis) return `<div class="avis-coach"><span class="titre-avis">Avis du coach · ${esc(dateLisible(avis.date, false))}</span><div class="texte-coach">${texteCoach(avis.texte)}</div></div>${demande('🗣️ Reparler de cette séance avec le coach')}`;
   return demande('🗣️ Demander l\'avis du coach');
 }
 document.addEventListener('input', (e) => {

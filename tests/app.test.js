@@ -397,6 +397,14 @@ async function casParticuliers(navigateur, base) {
     }, jour(-4)));
   });
 
+  // Avis du coach mis en forme (intertitres en gras, listes), HTML échappé
+  const avisForme = { ...ETAT, avisSeances: { 1001: { date: jour(-1), texte: '**Dans ta préparation.** Semaine 1 <img src=x onerror=alert(1)>\n\n**Déroulé.**\n- **Intensité :** 78 % Z1\n- Départ propre' } } };
+  await cas('avis mis en forme', { etat: avisForme }, async ({ page, attendu }) => {
+    await page.evaluate((j) => { jourChoisi = j; afficherJour(); }, jour(-1));
+    await attendu('avis : intertitres en gras et liste', page.$eval('#carteJour .texte-coach', (t) => !!t.querySelector('p b') && t.querySelectorAll('ul li').length === 2));
+    await attendu('avis : HTML échappé', page.$eval('#carteJour .texte-coach', (t) => !t.querySelector('img') && t.textContent.includes('<img')));
+  });
+
   // Nouveau compte : connecté, rien sur le serveur : carte « Bien démarrer »
   await cas('nouveau compte', { etat: null }, async ({ page, attendu, onglet, liensClaude }) => {
     await attendu('carte « Bien démarrer »', page.$eval('#carteGuide', (e) => !e.hidden));

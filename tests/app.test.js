@@ -203,8 +203,14 @@ async function parcoursComplet(navigateur, base, theme) {
     await attendu('bande du cycle', page.$('#enTetePlan .bande-cycle'));
     await attendu('séances de la semaine', page.$$eval('#semaines .seance', (s) => s.length > 0));
     await attendu('bouton « réajuster » avec un lien vers Claude', lienVersClaude('#btnPlan'));
+    await attendu('questions des boutons courtes (sans consignes)', page.evaluate(() => Object.keys(QUESTIONS).every((k) => {
+      const q = QUESTIONS[k](); return q.length < 200 && !/contexte_du_jour|enregistre|_/.test(q);
+    })));
     await page.fill('#demandePlan', 'plus de vélo');
     await attendu('demande facultative ajoutée au lien du plan', page.$eval('#btnPlan', (a) => decodeURIComponent(a.href).includes('plus de vélo')));
+    await page.evaluate(() => document.querySelector('#btnPlan').addEventListener('click', (e) => e.preventDefault(), { once: true }));
+    await page.click('#btnPlan'); await page.waitForTimeout(400);
+    await attendu('demande de plan enregistrée pour Claude (type et précision)', page.evaluate(() => etat.demandeCoach?.type === 'plan' && etat.demandeCoach.question === 'plus de vélo'));
     const lignes = page.locator('#semaines .compacte');
     for (let i = 0; i < await lignes.count(); i++) { await lignes.nth(i).click().catch(() => {}); }
     const semaines = page.locator('[data-semaine-plan]');

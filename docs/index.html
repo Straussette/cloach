@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icones/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icones/icone-192.png">
 <link rel="manifest" href="manifest.json">
-<meta name="app-version" content="2026-11-28.2">
+<meta name="app-version" content="2026-11-28.3">
 <title>Cloach</title>
 <style>
   /* ---------- Couleurs (clair / sombre) ---------- */
@@ -1157,23 +1157,36 @@ async function modifier(changer) {
 function lienClaude(question) {
   return 'https://claude.ai/new?q=' + encodeURIComponent(question + ' (avec Cloach)');
 }
+// Questions courtes et lisibles : au clic, la demande (type et précisions) est enregistrée dans etat.demandeCoach,
+// renvoyée à Claude par contexte_du_jour (demande_app), et la méthode de chaque type est dans les consignes du serveur
 const QUESTIONS = {
-  verifier: () => 'Vérifie si ma séance prévue aujourd\'hui reste pertinente : regarde ma forme du jour (sommeil, VFC, Body Battery, FC de repos) et ma charge récente. Dis-moi s\'il faut la garder, l\'alléger, la remplacer ou me reposer, puis enregistre ton avis.',
-  jour: () => 'Que dois-je faire aujourd\'hui ? Regarde mon contexte du jour et ma forme, dis-moi si je garde, allège ou décale la séance prévue, puis détaille la séance.',
-  cycle: () => `Construis le cycle d'entraînement qui me mène à mon objectif${etat.profil?.objectif ? ` (${etat.profil.objectif}${etat.profil.dateObjectif ? `, le ${etat.profil.dateObjectif}` : ''})` : ''} : consulte ta méthode, découpe-le en phases (foncier, développement, spécifique, affûtage) adaptées à mon niveau, au temps restant et à mon calendrier (courses B et C, indisponibilités), enregistre-le avec enregistrer_cycle, puis vérifie que mon plan actuel suit la phase en cours.`,
-  analyse: () => 'Analyse mon historique d\'activités : volume, régularité, progression, répartition par sport, équilibre endurance / intensité et points d\'attention, en lien avec mon objectif. Puis enregistre ton commentaire pour l\'app.',
-  intensite: () => 'Regarde la répartition de mon intensité par zone (repartition_intensite et mes_zones) sur les dernières semaines : est-elle bien polarisée pour mon objectif ? Repère les séances faciles faites trop vite et dis-moi ce que je dois changer.',
-  puissance: () => 'Compare ma puissance en course et à vélo (seuils_puissance) : mes seuils, le ratio entre les deux, ce qu\'il dit de mon niveau dans chaque sport, et comment traduire une séance de l\'un dans l\'autre. Si mon seuil course ou ma FTP te semblent faux, propose-moi une valeur à mettre au profil.',
-  terrain: () => (choixStats.sportTerrain === 'velo'
-    ? 'Analyse mon profil par terrain à vélo (profil_terrain avec sport velo, dehors et home trainer) : comment je roule à plat, en montée et en descente (puissance, W/kg, VAM, vitesse, FC, cadence), comment je gère mes montées et ce qui évolue. Dis-moi mon point faible au regard de mes objectifs vélo, propose une ou deux séances ciblées, puis enregistre ton diagnostic pour l\'app (sport velo).'
-    : null) || 'Analyse mon profil par terrain : comment je cours à plat, en montée et en descente (puissance, FC, cadence, foulée, VAP), comment je gère mes montées et ce qui évolue. Dis-moi mon terrain le plus faible au regard de mon objectif, propose une ou deux séances ciblées par terrain, puis enregistre ton diagnostic pour l\'app.',
-  bilan: () => 'Fais le bilan de ma semaine : séances prévues et faites, charge, forme, points positifs, points d\'attention, et ce que je dois ajuster.',
-  suite: () => `Mon plan d'entraînement se termine le ${finPlan() || 'bientôt'} : construis les 3 semaines suivantes dans la continuité, d'après ce que j'ai vraiment fait, mes ressentis, ma forme, mon cycle et mon calendrier (courses, indisponibilités), puis enregistre-le.`,
-  premier: () => 'Construis mon premier plan d\'entraînement : regarde mon profil, mon historique et ma forme, pose-moi les questions qui te manquent (objectif, disponibilités, contraintes), puis enregistre 3 semaines de plan.',
-  plan: () => (etat.plan ? 'Réajuste mon plan d\'entraînement' : 'Construis mon plan d\'entraînement')
-    + ' des 3 prochaines semaines d\'après mon profil, ce que j\'ai fait récemment et ma forme, puis enregistre-le.'
-    + ($('#demandePlan').value.trim() ? ' Ma demande : ' + $('#demandePlan').value.trim() : ''),
+  verifier: () => 'Ma séance d\'aujourd\'hui tient-elle avec ma forme du jour ?',
+  jour: () => 'Que dois-je faire aujourd\'hui ?',
+  cycle: () => 'Construis mon cycle d\'entraînement jusqu\'à mon objectif.',
+  analyse: () => 'Analyse mon historique d\'entraînement.',
+  intensite: () => 'Mon intensité est-elle bien répartie ?',
+  puissance: () => 'Compare ma puissance en course et à vélo.',
+  terrain: () => `Analyse mon profil selon le relief ${choixStats.sportTerrain === 'velo' ? 'à vélo' : 'en course à pied'}.`,
+  bilan: () => 'Fais le bilan de ma semaine.',
+  suite: () => `Mon plan se termine${finPlan() ? ` le ${dateLisible(finPlan(), false)}` : ''} : construis la suite.`,
+  premier: () => 'Construis mon premier plan d\'entraînement.',
+  plan: () => (etat.plan ? 'Réajuste mon plan d\'entraînement.' : 'Construis mon plan d\'entraînement.')
+    + ($('#demandePlan').value.trim() ? `\n\nMa demande : ${$('#demandePlan').value.trim()}` : ''),
 };
+// Précisions enregistrées avec la demande (pour Claude, pas dans la question)
+const PRECISIONS = {
+  plan: () => ({ question: $('#demandePlan').value.trim() || null }),
+  terrain: () => ({ precision: { sport: choixStats.sportTerrain === 'velo' ? 'velo' : 'course' } }),
+  suite: () => ({ precision: { fin_du_plan: finPlan() } }),
+};
+// Clic sur un lien vers Claude d'une demande (data-question ou data-demande) : la demande est enregistrée
+document.addEventListener('click', (e) => {
+  const lien = e.target.closest('a[data-question], a[data-demande]');
+  const type = lien?.dataset.question || lien?.dataset.demande;
+  if (!type || !QUESTIONS[type] || !session()) return;
+  const demande = { type, date: new Date().toISOString(), ...(PRECISIONS[type]?.() || {}) };
+  modifier(() => { etat.demandeCoach = demande; });
+});
 function majLiensClaude() {
   for (const a of document.querySelectorAll('[data-question]')) if (QUESTIONS[a.dataset.question]) a.href = lienClaude(QUESTIONS[a.dataset.question]());
 }
@@ -1913,7 +1926,7 @@ function htmlCycle() {
     if (!a) return '';
     return `<div class="cycle invitation"><b>🎯 Ton cycle vers ${esc(a.nom)}</b>
       <p class="muted petit" style="margin:4px 0 8px">Ton coach peut découper le chemin jusqu'au ${esc(dateLisible(a.date, false))} en phases (foncier, développement, spécifique, affûtage) : chaque plan suivra alors la bonne phase, et tu verras ici où tu en es.</p>
-      <a class="btn secondaire" target="_blank" rel="noopener" href="${esc(lienClaude(QUESTIONS.cycle()))}">🗣️ Demander mon cycle à Claude</a></div>`;
+      <a class="btn secondaire" target="_blank" rel="noopener" data-demande="cycle" href="${esc(lienClaude(QUESTIONS.cycle()))}">🗣️ Demander mon cycle à Claude</a></div>`;
   }
   const ajd = jourISO(), debut = c.phases[0].debut, fin = c.phases[c.phases.length - 1].fin;
   const jours = (a, b) => Math.max(1, Math.round((versDate(b) - versDate(a)) / 864e5) + 1);
@@ -4024,13 +4037,13 @@ function finPlan() {
 function htmlRelancePlan(classe = 'carte relance') {
   if (!session()) return '';
   const ajd = jourISO();
-  const lien = (question, texte) => `<a class="btn" target="_blank" rel="noopener" href="${esc(lienClaude(question))}">${texte}</a>`;
+  const lien = (question, texte, type) => `<a class="btn" target="_blank" rel="noopener" data-demande="${type}" href="${esc(lienClaude(question))}">${texte}</a>`;
   if (!etat.plan) {
     // La carte « Bien démarrer » s'en charge quand elle est affichée
     if (!(lireLocal(CLE_GUIDE) || {}).masque && etapesGuide().some((e) => !e.fait)) return '';
     return `<div class="${classe}"><b>🗓️ Pas encore de plan</b>
       <p class="muted petit">Ton coach construit 3 semaines sur mesure d'après ton profil, ton historique et ta forme. Il te posera les questions qui lui manquent.</p>
-      ${lien(QUESTIONS.premier(), '🗣️ Demander mon premier plan à Claude')}</div>`;
+      ${lien(QUESTIONS.premier(), '🗣️ Demander mon premier plan à Claude', 'premier')}</div>`;
   }
   const fin = finPlan();
   if (!fin) return '';
@@ -4040,7 +4053,7 @@ function htmlRelancePlan(classe = 'carte relance') {
     : jours === 0 ? 'se termine aujourd\'hui' : `se termine ${jours === 1 ? 'demain' : `${dateLisible(fin)}`}`;
   return `<div class="${classe}"><b>🗓️ Ton plan ${esc(quand)}</b>
     <p class="muted petit">Demande la suite à ton coach : il repart de ce que tu as vraiment fait, de ta forme et de ton calendrier.</p>
-    ${lien(QUESTIONS.suite(), '🗣️ Demander la suite à Claude')}</div>`;
+    ${lien(QUESTIONS.suite(), '🗣️ Demander la suite à Claude', 'suite')}</div>`;
 }
 // Invitation à remplir le calendrier quand il n'y a ni course B ou C ni indisponibilité à venir (masquable)
 const CLE_INVITATION_CALENDRIER = 'cloach-invitation-calendrier';

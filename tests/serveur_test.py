@@ -240,6 +240,16 @@ verifier("demande de l'app : renvoyée avec la séance prévue", (d_app or {}).g
 verifier("demande de l'app : ignorée une fois traitée", serveur._demande_app({**etat_s, "demandeCoach": {"type": "avis_seance", "date": maintenant, "traitee": True}}) is None)
 verifier("demande de l'app : ignorée si ancienne", serveur._demande_app({**etat_s, "demandeCoach": {"type": "avis_seance", "date": "2020-01-01T00:00:00"}}) is None)
 
+# ---------- Demandes des autres boutons (bilan, plan…) : données prévu / réalisé ----------
+sem = serveur.semaines_prevu_realise(etat_s, acts, AJD)
+verifier("semaines prévu / réalisé : 4 semaines, la dernière en cours", len(sem) == 4 and sem[-1]["en_cours"] and not sem[0]["en_cours"])
+verifier("semaines prévu / réalisé : séances et sorties de la semaine en cours", len(sem[-1]["seances_prevues"]) == 2 and sem[-1]["sorties"] >= 1)
+d_bilan = serveur._demande_app({**etat_s, "demandeCoach": {"type": "bilan", "date": maintenant}}, acts)
+verifier("demande bilan : semaines et plan actuel joints", len((d_bilan or {}).get("semaines", [])) == 4 and (d_bilan.get("plan_actuel") or {}).get("fin"))
+for type_ in ("verifier", "jour", "bilan", "suite", "plan", "premier", "cycle", "analyse", "intensite", "puissance", "terrain", "avis_seance"):
+    section = serveur.CONSIGNES.split("DEMANDES ENVOYÉES DEPUIS L'APP")[-1]
+    verifier(f"consignes : méthode pour la demande {type_}", re.search(r"(^|- |, |et )" + type_ + r" (\(|:)", section, re.M) is not None)
+
 # ---------- Zones ----------
 verifier("zone d'une FC", zones.zone_de(150, [130, 145, 160, 170]) == 2)
 

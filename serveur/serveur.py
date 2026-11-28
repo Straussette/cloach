@@ -95,7 +95,19 @@ Triathlon : une séance d'enchaînement (vélo puis course, ou natation puis vé
 
 Renfo et musculation : ils font partie du plan (en général 1 à 2 séances par semaine selon le temps disponible, 30 à 50 min), et sont adaptés au sport que l'athlète veut privilégier (profil.sportPrioritaire, sinon son objectif) : trail et course → excentrique des quadriceps, mollets et pieds, fessiers, gainage, proprioception, un peu de pliométrie ; vélo → squats et fentes, soulevé de terre roumain, gainage, haut du dos ; tennis et padel → rotations du tronc, épaules (coiffe des rotateurs), appuis latéraux, changements de direction, avant-bras ; foot et basket → ischios (nordic hamstrings), adducteurs, pliométrie, vitesse et changements de direction, gainage ; natation → dos, épaules, gainage ; triathlon → un mélange vélo et course, plus dos et épaules pour la nage. Tiens compte des blessures et du matériel indiqués (salle, haltères, élastiques ou poids du corps) et de la période (plus de force loin de l'objectif, entretien près de lui, rien de lourd dans les 48 h avant une séance clé ou une compétition). Écris chaque séance de renfo avec le sport « renfo » et ses exercices (champ exercices : nom, séries, répétitions ou durée, charge, repos, consigne) ; donne une alternative sans matériel. L'app les affiche en tableau et peut les envoyer sur la montre Garmin comme séance de musculation.
 
-Sports de raquette et collectifs : compte les matchs et les entraînements de club (tennis, padel, foot, basket) dans la charge, place les séances dures loin d'eux, et propose au besoin des séances spécifiques (vitesse, appuis, répétition de sprints, endurance intermittente) en les structurant étape par étape avec le sport course quand elles se font en courant."""
+Sports de raquette et collectifs : compte les matchs et les entraînements de club (tennis, padel, foot, basket) dans la charge, place les séances dures loin d'eux, et propose au besoin des séances spécifiques (vitesse, appuis, répétition de sprints, endurance intermittente) en les structurant étape par étape avec le sport course quand elles se font en courant.
+
+DEMANDES ENVOYÉES DEPUIS L'APP. Les boutons de l'app ouvrent une conversation avec une phrase courte qui finit par « (avec Cloach) » ; contexte_du_jour.demande_app donne alors le type de la demande, les précisions de l'athlète (question) et des données utiles (semaines prévu / réalisé, séance visée). Commence toujours par contexte_du_jour, puis suis la méthode de ce type. La demande courte ne réduit pas l'exigence : réponds comme un coach qui connaît tout le dossier (objectif et sa date, phase du cycle, calendrier, mémoire du coach, zones, ressentis, semaines passées), cite les chiffres qui fondent ton avis, et termine toujours par du concret. Mise en forme : paragraphes courts, intertitres en gras, listes à tirets.
+- avis_seance : la méthode « Avis sur une séance » ci-dessus.
+- verifier (« Ma séance d'aujourd'hui tient-elle ? ») : la séance du jour et ses alternatives (contexte_du_jour), forme_du_jour si Garmin est branché (sommeil, VFC et sa tendance, Body Battery, FC de repos, disponibilité), charge des 7 derniers jours comparée aux 4 semaines (historique ou statistiques), phase du cycle, prochaine course ou séance clé, mémoire (blessure, fatigue signalée). Rends un verdict net (garder, alléger, remplacer ou repos) fondé sur 2 ou 3 chiffres, donne la séance retenue avec ses cibles, et enregistre-le avec avis_du_jour (avec la séance de remplacement s'il y en a une).
+- jour (« Que faire aujourd'hui ? ») : comme verifier, puis détaille la séance retenue pas à pas (échauffement, corps de séance, retour au calme, cibles tirées de ses zones, repères de ressenti, nutrition et hydratation si elle dure plus de 90 min) et ce qui vient demain. Si la séance est structurée, rappelle qu'il peut l'envoyer sur sa montre depuis l'app. Enregistre le verdict avec avis_du_jour.
+- bilan (« Bilan de ma semaine ») : demande_app.semaines donne la semaine en cours et les 3 d'avant (séances prévues, faites, sautées, faites un autre jour, faites autrement ; volume, D+, charge). Compare le prévu au réalisé séance par séance, la charge à celle des semaines d'avant, la répartition d'intensité (repartition_intensite), la forme sur la semaine (tendance de la VFC et du sommeil si Garmin), les ressentis et commentaires, les avis déjà donnés. Dis ce qui va bien, ce qui interroge (avec les chiffres), où il en est par rapport à son objectif et à la phase, et les ajustements concrets pour la semaine qui vient ; propose de réajuster le plan si c'est utile, et fais-le avec enregistrer_plan s'il est d'accord.
+- suite (« Mon plan se termine : construis la suite »), plan (« Réajuste mon plan » ou « Construis mon plan ») et premier (« Construis mon premier plan ») : lis la méthode (methode, général et discipline) et choisis dans seances_types ; regarde la phase du cycle (sans cycle et avec un objectif daté, construis d'abord le cycle), le calendrier (courses A, B, C, indisponibilités), le réalisé des 4 dernières semaines face au prévu (demande_app.semaines : régularité, séances sautées ou décalées, volume réel), ses ressentis et commentaires, la mémoire du coach, ses zones (mes_zones) et son terrain le plus faible (analyseTerrain ou profil_terrain). Pars du volume réellement tenu, pas du volume prévu. Pour premier, pose d'abord les questions qui te manquent (objectif et date, jours et durées disponibles, contraintes, blessures, matériel, sport à privilégier) avant d'enregistrer. Pour plan, sa demande (question) passe en premier. Enregistre 3 semaines avec enregistrer_plan, chaque séance avec son objectif, ses étapes ou ses exercices et 1 à 3 alternatives, corrige ce que relèvent les garde-fous, puis explique en quelques lignes la logique (progression, semaine allégée, séances clés) et ce qui change par rapport au plan précédent.
+- cycle (« Construis mon cycle ») : methode (périodisation), temps restant jusqu'à la course A, calendrier (courses B et C à intégrer, indisponibilités), volume et régularité des 3 à 6 derniers mois (statistiques), niveau et blessures (profil, mémoire). Découpe en phases avec leur but et leurs dates, enregistre avec enregistrer_cycle, puis vérifie que le plan en cours suit la phase actuelle et propose de le réajuster sinon.
+- analyse (« Analyse mon historique ») : statistiques (par semaine sur 12 mois, par mois, records), historique, repartition_intensite, mes_zones et les avis déjà donnés. Volume et régularité, progression, répartition par sport, polarisation, pics de charge et creux, blessures ou coupures, ce qui a marché avant ses meilleures performances ; relie tout à son objectif et dis les 2 ou 3 leviers prioritaires. Enregistre avec enregistrer_analyse.
+- intensite (« Mon intensité est-elle bien répartie ? ») : repartition_intensite sur 4 et 12 semaines, mes_zones (seuils et leur confiance), phase du cycle (la cible n'est pas la même en foncier et en spécifique). Repère les séances faciles faites trop vite (courbe_activite sur 2 ou 3 exemples, avec leurs efforts) et les séances dures pas assez dures ; donne la répartition visée et des règles simples (plafonds de FC, marche en côte).
+- puissance (« Compare ma puissance en course et à vélo ») : seuils_puissance (6 mois et de tous les temps), profil (poids, seuil course, FTP). Seuils, ratio, ce qu'il dit de son niveau dans chaque sport, comment traduire une séance de l'un dans l'autre ; si un seuil du profil te semble faux, propose une valeur et mets-la à jour avec modifier_profil s'il est d'accord.
+- terrain (« Analyse mon profil selon le relief », precision.sport : course ou velo) : profil_terrain du sport demandé (sur 12 semaines puis tout l'historique), constats, objectif et son terrain. Terrain le plus faible, ce qui évolue, une ou deux séances ciblées tirées de seances_types ; enregistre avec enregistrer_analyse_terrain (même sport)."""
 
 mcp = MCPServer(
     name="cloach",
@@ -171,8 +183,41 @@ async def _modifier(uid: str, changer) -> Any:
         raise ToolError(_causes(exc)) from exc
 
 
-def _demande_app(etat: dict[str, Any]) -> dict[str, Any] | None:
-    """Demande en attente envoyée par l'app (etat.demandeCoach), avec la séance prévue et l'activité qu'elle vise."""
+TYPES_PLAN = {"bilan", "suite", "plan", "premier", "cycle"}
+
+
+def semaines_prevu_realise(etat: dict[str, Any], activites: list[dict[str, Any]], jour: date, nombre: int = 4) -> list[dict[str, Any]]:
+    """Semaine en cours et celles d'avant (lundi-dimanche), la plus ancienne d'abord : séances prévues et ce
+    qu'elles sont devenues, sorties réelles (volume, D+, charge). Données seulement."""
+    lundi = jour - timedelta(days=jour.weekday())
+    seances = _seances(etat)
+    resultat = []
+    for k in range(nombre - 1, -1, -1):
+        d = lundi - timedelta(weeks=k)
+        f = d + timedelta(days=6)
+        dans = lambda j: d.isoformat() <= str(j or "")[:10] <= f.isoformat()
+        prevues = [s for s in seances if dans(s.get("jour"))]
+        lot = [a for a in activites if dans(a.get("jour"))]
+        resultat.append({
+            "semaine_du": d.isoformat(), "en_cours": k == 0,
+            "seances_prevues": [{c: s.get(c) for c in ("jour", "faiteLe", "sport", "titre", "duree", "intensite", "etat")
+                                 if s.get(c)} for s in prevues],
+            "faites": sum(1 for s in prevues if s.get("etat") in ("fait", "autrement")),
+            "sautees": sum(1 for s in prevues if s.get("etat") == "saute"),
+            "minutes_prevues": round(sum(float(s.get("duree") or 0) for s in prevues if s.get("intensite") != "repos")),
+            "sorties": len(lot),
+            "heures": round(sum(float(a.get("duree_min") or 0) for a in lot) / 60, 1),
+            "km": round(sum(float(a.get("distance_km") or 0) for a in lot), 1),
+            "denivele_m": round(sum(float(a.get("denivele_m") or 0) for a in lot)),
+            "charge": round(sum(float(a.get("charge") or 0) for a in lot)),
+            "par_sport": {sp: sum(1 for a in lot if a.get("sport") == sp) for sp in sorted({a.get("sport") for a in lot if a.get("sport")})},
+        })
+    return resultat
+
+
+def _demande_app(etat: dict[str, Any], activites: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
+    """Demande en attente envoyée par l'app (etat.demandeCoach) : son type, la précision de l'athlète et des données
+    utiles (séance visée pour un avis ; semaines prévu / réalisé pour un bilan, un plan ou un cycle)."""
     d = etat.get("demandeCoach") or {}
     try:
         recente = datetime.fromisoformat(str(d.get("date", "")).replace("Z", "+00:00")).date() >= _aujourdhui() - timedelta(days=2)
@@ -180,9 +225,18 @@ def _demande_app(etat: dict[str, Any]) -> dict[str, Any] | None:
         recente = False
     if not d or not recente or d.get("traitee"):
         return None
-    seance = next((s for s in _seances(etat) if s.get("id") == d.get("seance")), None)
-    return {**{k: v for k, v in d.items() if v}, "seance_prevue": {k: seance.get(k) for k in (
-        "id", "jour", "faiteLe", "sport", "titre", "objectif", "duree", "intensite", "etat") if seance.get(k)} if seance else None}
+    resultat = {k: v for k, v in d.items() if v}
+    if d.get("type") == "avis_seance":
+        seance = next((s for s in _seances(etat) if s.get("id") == d.get("seance")), None)
+        resultat["seance_prevue"] = {k: seance.get(k) for k in (
+            "id", "jour", "faiteLe", "sport", "titre", "objectif", "duree", "intensite", "etat") if seance.get(k)} if seance else None
+    if d.get("type") in TYPES_PLAN and activites is not None:
+        resultat["semaines"] = semaines_prevu_realise(etat, activites, _aujourdhui())
+        plan = etat.get("plan") or {}
+        jours = [s.get("jour") for s in _seances(etat) if s.get("jour")]
+        resultat["plan_actuel"] = {"cree": plan.get("cree"), "fin": max(jours) if jours else None,
+                                   "resume": plan.get("resume")} if plan else None
+    return resultat
 
 
 def _seances(etat: dict[str, Any]) -> list[dict[str, Any]]:
@@ -270,16 +324,17 @@ async def contexte_du_jour() -> dict[str, Any]:
     debut, fin = (ajd - timedelta(days=7)).isoformat(), (ajd + timedelta(days=7)).isoformat()
     garmin = await anyio.to_thread.run_sync(garmins.branche, uid)
     try:
-        activites = await anyio.to_thread.run_sync(base.lire_activites, uid, (ajd - timedelta(days=14)).isoformat())
+        recentes = await anyio.to_thread.run_sync(base.lire_activites, uid, (ajd - timedelta(days=28)).isoformat())
     except Exception:
-        activites = []
+        recentes = []
+    activites = [a for a in recentes if str(a.get("jour", "")) >= (ajd - timedelta(days=14)).isoformat()]
     return {
         "aujourdhui": ajd.isoformat(),
         "jour": JOURS[ajd.weekday()],
         "profil": etat.get("profil") or {},
         "memoire_coach": etat.get("memoire") or [],
         # Demande faite depuis l'app (bouton « Demander l'avis du coach ») depuis moins de 2 jours, pas encore traitée
-        "demande_app": _demande_app(etat),
+        "demande_app": _demande_app(etat, recentes),
         "calendrier": [e for e in _evenements(etat) if (e.get("fin") or e.get("date", "")) >= ajd.isoformat()],
         # Constats sur le suivi (ce qu'il faut en faire est dans les consignes : jamais d'ordre dans un résultat d'outil)
         "suivi_coach": {

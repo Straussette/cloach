@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icones/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icones/icone-192.png">
 <link rel="manifest" href="manifest.json">
-<meta name="app-version" content="2026-11-28.5">
+<meta name="app-version" content="2026-11-28.6">
 <title>Cloach</title>
 <style>
   /* ---------- Couleurs (clair / sombre) ---------- */
@@ -293,6 +293,8 @@
   .cycle { margin:4px 0 12px; }
   .cycle.invitation { border:1px dashed var(--border); border-radius:12px; padding:10px 12px; }
   .relance { border-left:4px solid var(--accent); }
+  .bandeau-apercu { position:sticky; top:0; z-index:50; padding:8px 16px; background:var(--accent); color:var(--surface); font-size:.85rem; line-height:1.4; text-align:center; }
+  .bandeau-apercu a { color:var(--surface); text-decoration:underline; }
   .relance p { margin:4px 0 10px; }
   .invitation-calendrier { display:flex; gap:8px; align-items:flex-start; justify-content:space-between; margin:4px 0 12px; padding:8px 10px; border:1px dashed var(--border); border-radius:10px; font-size:.88rem; }
   .bande-cycle { position:relative; display:flex; gap:2px; height:12px; border-radius:4px; overflow:visible; margin:8px 0 6px; }
@@ -690,6 +692,7 @@
     </div>
 
     <p class="muted petit pied"><a href="confidentialite.html">Confidentialité</a> · <button class="btn discret" type="button" id="btnAfficherGuide">Guide de démarrage</button></p>
+    <p class="muted petit pied" id="lienApercu" hidden>👀 Voir l'app comme un utilisateur : <a href="#apercu=polar" target="_blank" rel="noopener">Polar</a> · <a href="#apercu=fichiers" target="_blank" rel="noopener">sans montre</a> · <a href="#apercu=garmin" target="_blank" rel="noopener">Garmin</a></p>
     <p class="muted petit pied" id="versionApp"></p>
   </section>
 </main>
@@ -813,6 +816,83 @@
 </dialog>
 
 <script>
+/* ---------- Mode aperçu (administrateurs) ---------- */
+// index.html#apercu=polar | fichiers | garmin : l'app avec un compte fictif, pour voir ce que voit un utilisateur
+// de chaque type sans toucher à son propre compte. Dans cet onglet, rien n'est écrit dans le stockage local et
+// aucune requête ne part vers Supabase ni vers le serveur : tout est intercepté ici et reçoit une réponse fictive.
+const APERCU = (location.hash.match(/apercu=(garmin|polar|fichiers)/) || [])[1] || null;
+if (APERCU) {
+  const jourA = (d) => { const x = new Date(); x.setDate(x.getDate() + d); return x.toISOString().slice(0, 10); };
+  const lundiA = (() => { const x = new Date(); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x.toISOString().slice(0, 10); })();
+  const decaleA = (j, d) => { const x = new Date(j + 'T12:00:00'); x.setDate(x.getDate() + d); return x.toISOString().slice(0, 10); };
+  const prefixe = { garmin: '', polar: 'polar-', fichiers: 'fichier-' }[APERCU];
+  const activitesA = [];
+  for (let i = 1; i < 42; i++) {
+    if (i % 7 === 3 || i % 7 === 6) continue;
+    const sport = ['course', 'trail', 'velo', 'course', 'renfo', 'course', 'velo'][i % 7];
+    activitesA.push({ id: `${prefixe}${900000 + i}`, jour: jourA(-i), debut: `${jourA(-i)} 07:30:00`, sport, source: APERCU === 'fichiers' ? 'fichier' : APERCU,
+      type: sport, nom: { course: 'Footing', trail: 'Sortie trail', velo: 'Sortie vélo', renfo: 'Renfo' }[sport],
+      distance_km: sport === 'renfo' ? null : sport === 'velo' ? 45 : 9 + (i % 4), duree_min: sport === 'velo' ? 100 : 50 + (i % 3) * 10,
+      denivele_m: APERCU === 'polar' ? null : sport === 'trail' ? 650 : 90, fc_moy: 138 + (i % 6), fc_max: 165, charge: 70 + i });
+  }
+  const seanceA = (id, j, sport, titre, intensite = 'facile', duree = 50) => ({ id, jour: j, sport, titre, objectif: 'Séance d\'exemple', duree, intensite, details: 'Séance d\'exemple du mode aperçu.' });
+  const etatA = {
+    maj: 1, profil: { prenom: 'Démo', objectif: 'Trail 30 km', dateObjectif: jourA(84), niveau: 'intermediaire', seancesSemaine: 4 },
+    garmin: { connecte: APERCU === 'garmin', nom: 'Démo', dernierImport: jourA(0) },
+    polar: APERCU === 'polar' ? { connecte: true, nom: 'Démo', dernierImport: jourA(0) } : { connecte: false },
+    strava: { connecte: false }, journal: [], commentaires: {}, memoire: [], evenements: [],
+    plan: { cree: jourA(-5), resume: 'Plan d\'exemple du mode aperçu.', conseils: [], semaines: [0, 1, 2].map((k) => ({ debut: decaleA(lundiA, 7 * k), seances: [
+      seanceA(`a${k}`, decaleA(lundiA, 7 * k + 1), 'course', 'Footing'), seanceA(`b${k}`, decaleA(lundiA, 7 * k + 3), 'course', 'Seuil', 'soutenu'),
+      seanceA(`c${k}`, decaleA(lundiA, 7 * k + 5), 'velo', 'Vélo endurance', 'facile', 90), seanceA(`d${k}`, decaleA(lundiA, 7 * k + 6), 'trail', 'Sortie longue', 'facile', 110)] })) },
+  };
+  const sessionA = { access_token: 'apercu', refresh_token: 'apercu', expires_at: Date.now() / 1000 + 86400, user: { id: 'apercu', email: `apercu-${APERCU}@cloach` } };
+  // Stockage local : lecture fictive (sauf le thème), écriture bloquée
+  const proto = Storage.prototype, lire = proto.getItem;
+  proto.getItem = function (k) {
+    if (this !== window.localStorage) return lire.call(this, k);
+    if (k === 'cloach-session') return JSON.stringify(sessionA);
+    if (k === 'cloach-etat') return JSON.stringify(etatA);
+    if (k === 'cloach-theme') return lire.call(this, k);
+    if (k === 'cloach-guide') return JSON.stringify({ masque: true });
+    return null;
+  };
+  for (const m of ['setItem', 'removeItem', 'clear']) {
+    const orig = proto[m];
+    proto[m] = function (...a) { if (this !== window.localStorage) return orig.apply(this, a); };
+  }
+  // Réseau : Supabase et le serveur Cloach reçoivent des réponses fictives, rien ne part
+  const fetchReel = window.fetch.bind(window);
+  const reponse = (corps, statut = 200) => new Response(JSON.stringify(corps), { status: statut, headers: { 'Content-Type': 'application/json' } });
+  window.fetch = async (url, options = {}) => {
+    const u = String(url?.url || url);
+    if (u.includes('supabase.co')) {
+      if (u.includes('/rest/v1/donnees')) return reponse((options.method || 'GET') === 'GET' ? [{ data: etatA }] : []);
+      if (u.includes('/rest/v1/activites')) return reponse(u.includes('terrains=not.is.null') ? [] : activitesA);
+      if (u.includes('/auth/v1/user')) return reponse(sessionA.user);
+      return reponse(u.includes('/rest/v1/') ? [] : {});
+    }
+    if (u.includes('api.cloach.pstrauss.org')) {
+      const chemin = u.split('api.cloach.pstrauss.org')[1] || '';
+      if (chemin.startsWith('/polar/etat')) return reponse({ configure: true, connecte: APERCU === 'polar', nom: 'Démo' });
+      if (chemin.startsWith('/garmin/etat')) return reponse({ connecte: APERCU === 'garmin', admin: false });
+      if (chemin.startsWith('/garmin/repartition')) return reponse({ semaines: [], total: [0, 0, 0, 0, 0] });
+      if (chemin.startsWith('/garmin/records')) return reponse({ records: [] });
+      if (chemin.includes('/importer')) return reponse(chemin.startsWith('/fichiers') ? { importees: 0, doublons: 0, illisibles: 0 } : { nombre: 0 });
+      if (chemin.startsWith('/garmin/forme')) return reponse({ jour: jourA(0) });
+      return reponse({ erreur: 'Mode aperçu : rien n\'est envoyé au serveur.' }, 400);
+    }
+    return fetchReel(url, options);
+  };
+  addEventListener('DOMContentLoaded', () => {
+    const bandeau = document.createElement('div');
+    bandeau.className = 'bandeau-apercu';
+    const noms = { garmin: 'Garmin', polar: 'Polar', fichiers: 'sans montre (fichiers)' };
+    bandeau.innerHTML = `<b>👀 Aperçu · compte fictif ${noms[APERCU]}</b> · rien n'est enregistré<br>`
+      + Object.keys(noms).map((k) => k === APERCU ? `<span>${noms[k]}</span>` : `<a href="#apercu=${k}" onclick="setTimeout(() => location.reload())">${noms[k]}</a>`).join(' · ');
+    document.body.prepend(bandeau);
+  });
+}
+
 /* ---------- Constantes ---------- */
 const SB_URL = 'https://linwjectmrqqdzcjtgeb.supabase.co';
 const SB_CLE = 'sb_publishable_pQWy8E2hky_HyhwNebDhCg_3Pjkrf7P'; // clé publique (sans danger dans la page)
@@ -2341,10 +2421,17 @@ async function verifierSource(cle) {
 const verifierSources = () => Promise.all(Object.keys(SOURCES_OAUTH).map(verifierSource));
 
 // Vérifie auprès du serveur que le compte Garmin est toujours branché (et réveille le serveur)
+// Lien vers le mode aperçu, pour les administrateurs seulement (jamais dans l'aperçu lui-même)
+function afficherLienApercu() {
+  const lien = document.getElementById('lienApercu');
+  if (lien) lien.hidden = !!APERCU || !lireLocal('cloach-admin');
+}
+addEventListener('DOMContentLoaded', afficherLienApercu);
 async function verifierGarmin() {
   if (!session()) return;
   try {
     const r = await appelerGarmin('etat');
+    if (typeof r.admin === 'boolean') { ecrireLocal('cloach-admin', r.admin); afficherLienApercu(); }
     if (r.connecte !== !!etat.garmin.connecte) modifier(() => { etat.garmin = { ...etat.garmin, connecte: r.connecte }; });
   } catch { /* serveur endormi ou hors ligne : on garde l'état connu */ }
 }

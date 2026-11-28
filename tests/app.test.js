@@ -420,6 +420,49 @@ async function casParticuliers(navigateur, base) {
     await attendu('avis : HTML échappé', page.$eval('#carteJour .texte-coach', (t) => !t.querySelector('img') && t.textContent.includes('<img')));
   });
 
+  // Mode aperçu (administrateurs) : compte fictif, aucune requête réelle, le vrai compte n'est pas touché
+  for (const type of ['polar', 'fichiers', 'garmin']) {
+    const page = await navigateur.newPage({ viewport: { width: 390, height: 844 } });
+    const erreursA = [], sorties = [];
+    page.on('pageerror', (e) => erreursA.push(e.message));
+    await page.route('**/*', (r) => {
+      const u = r.request().url();
+      if (u.startsWith(base)) return r.continue();
+      sorties.push(u);
+      return r.abort();
+    });
+    await page.addInitScript((etatReel) => {
+      if (sessionStorage.getItem('dejaPrepare')) return;
+      sessionStorage.setItem('dejaPrepare', '1');
+      localStorage.setItem('cloach-session', JSON.stringify({ access_token: 'VRAI', refresh_token: 'x', expires_at: Date.now() / 1000 + 3600, user: { id: 'vrai' } }));
+      localStorage.setItem('cloach-etat', JSON.stringify({ ...etatReel, profil: { prenom: 'VRAI' } }));
+    }, ETAT);
+    await page.goto(`${base}/index.html#apercu=${type}`);
+    await page.waitForTimeout(1500);
+    for (const o of ['plan', 'stats', 'profil', 'jour']) { await page.click(`[data-onglet="${o}"]`); await page.waitForTimeout(250); }
+    await page.click('[data-onglet="profil"]'); await page.waitForTimeout(250);
+    const verif = await page.evaluate((t) => ({
+      bandeau: !!document.querySelector('.bandeau-apercu'),
+      polar: !document.querySelector('#cartePolar').hidden && document.querySelector('#blocPolar').textContent.includes('branché'),
+      fichiers: !document.querySelector('#carteFichiers').hidden,
+      garmin: document.querySelector('#blocGarmin').textContent.includes('branché'),
+      prenom: etat.profil?.prenom,
+    }), type);
+    const p = (m) => problemes.push(`aperçu ${type} · ${m}`);
+    if (!verif.bandeau) p('bandeau « Aperçu » absent');
+    if (verif.prenom !== 'Démo') p(`compte fictif non chargé (prénom ${verif.prenom})`);
+    if (type === 'polar' && !(verif.polar && verif.fichiers)) p('carte Polar branchée et import d\'historique attendus');
+    if (type === 'fichiers' && !verif.fichiers) p('carte d\'import de fichiers attendue');
+    if (type === 'garmin' && verif.fichiers) p('import de fichiers montré à un compte Garmin');
+    if (sorties.some((u) => /supabase\.co|api\.cloach/.test(u))) p(`requête réelle partie : ${sorties.find((u) => /supabase\.co|api\.cloach/.test(u))}`);
+    for (const e of erreursA) p(`erreur JS : ${e}`);
+    // Le vrai compte n'a pas bougé (relu sans le mode aperçu)
+    await page.goto(`${base}/index.html`);
+    const apres = await page.evaluate(() => JSON.parse(localStorage.getItem('cloach-etat') || '{}').profil?.prenom);
+    if (apres !== 'VRAI') p(`vrai compte modifié par l'aperçu (prénom ${apres})`);
+    await page.close();
+  }
+
   // Nouveau compte : connecté, rien sur le serveur : carte « Bien démarrer »
   await cas('nouveau compte', { etat: null }, async ({ page, attendu, onglet, liensClaude }) => {
     await attendu('carte « Bien démarrer »', page.$eval('#carteGuide', (e) => !e.hidden));

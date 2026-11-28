@@ -582,7 +582,8 @@ class Garmins:
         action = request.path_params.get("action", "")
         try:
             if action == "etat":
-                return repondre({"connecte": await asyncio.to_thread(self.branche, uid)})
+                return repondre({"connecte": await asyncio.to_thread(self.branche, uid),
+                                 "admin": await asyncio.to_thread(self.base.est_admin, uid)})
             if action == "deconnexion":
                 self.oublier(uid)
                 await asyncio.to_thread(self.base.supprimer_jetons_garmin, uid)

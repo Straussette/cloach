@@ -110,6 +110,7 @@ async function ouvrir(navigateur, base, { theme = 'light', etat = ETAT, session 
     // Réponses du serveur dans leur vraie forme (voir zones.repartition(), garmin.py)
     if (u.includes('/garmin/repartition')) return r.fulfill({ json: REPARTITION });
     if (u.includes('/garmin/records')) return r.fulfill({ json: { records: [] } });
+    if (u.includes('/fichiers/importer')) return r.fulfill({ json: { importees: 2, doublons: 1, illisibles: 0 } });
     if (u.includes('/importer')) return r.fulfill({ json: { nombre: u.includes('/polar/') ? 3 : 0 } });
     if (u.includes('/polar/etat')) return r.fulfill({ json: polar });
     if (u.includes('/polar/lien')) return r.fulfill({ json: { url: base + '/index.html#polar=annule' } });
@@ -316,9 +317,15 @@ async function casParticuliers(navigateur, base) {
 
   // Polar : carte visible sans montre branchée, masquée quand Garmin est branché ou quand le serveur n'a pas de client Polar
   const sansMontre = { ...ETAT, garmin: { connecte: false } };
-  await cas('sans montre, Polar configuré', { etat: sansMontre }, async ({ page, attendu, onglet }) => {
+  await cas('sans montre, Polar configuré', { etat: sansMontre }, async ({ page, attendu, onglet, verifs }) => {
     await onglet('profil');
     await attendu('carte Polar avec « Brancher »', page.$eval('#cartePolar', (c) => !c.hidden && !!c.querySelector('[data-brancher-source="polar"]')));
+    await attendu('carte d\'import de fichiers visible sans montre', page.$eval('#carteFichiers', (c) => !c.hidden && c.textContent.includes('Strava')));
+    await page.setInputFiles('#choixFichiers', [{ name: 'sortie.fit', mimeType: 'application/octet-stream', buffer: Buffer.from('FIT') }]);
+    await page.waitForTimeout(600);
+    await page.waitForFunction(() => /importée|Échec/.test(document.querySelector('#statutFichiers').textContent), null, { timeout: 5000 }).catch(() => {});
+    const statutImport = await page.$eval('#statutFichiers', (z) => z.textContent);
+    if (!(statutImport.includes('2 sorties importées') && statutImport.includes('1 déjà présente'))) verifs.push(`import de fichiers : résultat affiché (« ${statutImport} »)`);
   });
   await cas('sans montre, Polar pas configuré', { etat: sansMontre, polar: { configure: false, connecte: false } }, async ({ page, attendu, onglet }) => {
     await onglet('profil');
@@ -327,12 +334,14 @@ async function casParticuliers(navigateur, base) {
   await cas('Garmin branché', { etat: ETAT }, async ({ page, attendu, onglet }) => {
     await onglet('profil');
     await attendu('carte Polar masquée quand Garmin est branché', page.$eval('#cartePolar', (c) => c.hidden));
+    await attendu('import de fichiers jamais montré à un compte Garmin', page.$eval('#carteFichiers', (c) => c.hidden));
   });
   const avecPolar = { ...ETAT, garmin: { connecte: false }, polar: { connecte: true, nom: 'Test Polar', dernierImport: jour(-1) } };
   await cas('Polar branché', { etat: avecPolar, polar: { configure: true, connecte: true, nom: 'Test Polar' } }, async ({ page, attendu, onglet, liensClaude }) => {
     await attendu('« Mes dernières sorties » proposé avec Polar', page.$eval('#btnRecuperer', (b) => !b.hidden));
     await onglet('profil');
     await attendu('carte Polar « branché »', page.$eval('#blocPolar', (b) => b.textContent.includes('branché') && b.textContent.includes('Test Polar')));
+    await attendu('import de fichiers présenté pour l\'historique Polar', page.$eval('#carteFichiers', (c) => !c.hidden && c.textContent.includes('historique Polar')));
     await page.click('[data-importer-source="polar"]'); await page.waitForTimeout(500);
     await attendu('récupération des 30 derniers jours Polar', page.$eval('#statutPolar', (s) => s.textContent.includes('3 sorties')));
     await liensClaude('body');

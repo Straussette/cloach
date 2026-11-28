@@ -250,6 +250,61 @@ for type_ in ("verifier", "jour", "bilan", "suite", "plan", "premier", "cycle", 
     section = serveur.CONSIGNES.split("DEMANDES ENVOYÉES DEPUIS L'APP")[-1]
     verifier(f"consignes : méthode pour la demande {type_}", re.search(r"(^|- |, |et )" + type_ + r" (\(|:)", section, re.M) is not None)
 
+# ---------- Import de fichiers (FIT, GPX, TCX, zip) ----------
+import gzip as _gz  # noqa: E402
+import io as _io  # noqa: E402
+import zipfile as _zip  # noqa: E402
+
+import fichiers  # noqa: E402
+
+FIT = open(os.path.join(os.path.dirname(__file__), "fichiers", "course.fit"), "rb").read()
+lu_fit = fichiers.lire_fichier("course.fit", FIT)
+act_fit = fichiers.vers_activite(lu_fit, "course.fit") if lu_fit else {}
+verifier("fichier FIT : sortie lue (sport, distance, durée, FC, D+)", act_fit.get("sport") == "course"
+         and 4.5 < (act_fit.get("distance_km") or 0) < 5.2 and 40 < (act_fit.get("duree_min") or 0) < 48
+         and act_fit.get("fc_moy") == 147 and (act_fit.get("denivele_m") or 0) > 50)
+det = fichiers.vers_details(lu_fit, False) if lu_fit else None
+serie_fit = terrains_ok = None
+if det:
+    import terrains  # noqa: E402
+    serie_fit = terrains.lire_series(det, False)
+verifier("fichier FIT : profil lisible par la courbe et l'analyse par terrain", bool(serie_fit) and bool(courbe.resumer(serie_fit, False)["courbe"]))
+verifier("fichier FIT : même fichier, même identifiant (pas de doublon au réimport)",
+         fichiers.vers_activite(fichiers.lire_fichier("x.fit", FIT), "x.fit")["id"] == act_fit.get("id"))
+
+GPX = """<?xml version="1.0"?><gpx xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">
+<trk><type>running</type><trkseg>""" + "".join(
+    f'<trkpt lat="{48.85 + i * 0.00002:.6f}" lon="2.35"><ele>{30 + (i % 20)}</ele><time>2026-11-20T07:{i // 60:02d}:{i % 60:02d}Z</time>'
+    f'<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>{130 + i % 10}</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions></trkpt>'
+    for i in range(0, 1800, 5)) + "</trkseg></trk></gpx>"
+lu_gpx = fichiers.lire_fichier("sortie.gpx", GPX.encode())
+act_gpx = fichiers.vers_activite(lu_gpx, "sortie.gpx") if lu_gpx else {}
+verifier("fichier GPX : sortie lue (course, heure de Paris, distance GPS, FC)", act_gpx.get("sport") == "course"
+         and act_gpx.get("debut", "").startswith("2026-11-20 08:00") and 3.5 < (act_gpx.get("distance_km") or 0) < 4.5
+         and 130 <= (act_gpx.get("fc_moy") or 0) <= 140)
+
+TCX = """<?xml version="1.0"?><TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2">
+<Activities><Activity Sport="Biking"><Lap><Track>""" + "".join(
+    f"<Trackpoint><Time>2026-11-21T09:{i // 60:02d}:{i % 60:02d}Z</Time><AltitudeMeters>{100 + i / 30:.1f}</AltitudeMeters>"
+    f"<DistanceMeters>{i * 8}</DistanceMeters><HeartRateBpm><Value>{125 + i % 5}</Value></HeartRateBpm></Trackpoint>"
+    for i in range(0, 3000, 4)) + "</Track></Lap></Activity></Activities></TrainingCenterDatabase>"
+lu_tcx = fichiers.lire_fichier("velo.tcx", TCX.encode())
+act_tcx = fichiers.vers_activite(lu_tcx, "velo.tcx") if lu_tcx else {}
+verifier("fichier TCX : sortie lue (vélo, distance, D+, FC)", act_tcx.get("sport") == "velo"
+         and 23 < (act_tcx.get("distance_km") or 0) < 25 and (act_tcx.get("denivele_m") or 0) > 80 and (act_tcx.get("fc_max") or 0) == 129)
+
+paquet = _io.BytesIO()
+with _zip.ZipFile(paquet, "w") as z:  # comme l'archive Strava : activities/*.fit.gz, *.gpx, plus des fichiers à ignorer
+    z.writestr("activities/1.fit.gz", _gz.compress(FIT))
+    z.writestr("activities/2.gpx", GPX)
+    z.writestr("activities.csv", "id,nom")
+verifier("archive zip : sorties .fit.gz et .gpx trouvées, le reste ignoré",
+         [n for n, _ in fichiers.fichiers_du_paquet("export.zip", paquet.getvalue())] == ["activities/1.fit.gz", "activities/2.gpx"])
+verifier("fichier illisible : ignoré sans erreur", fichiers.lire_fichier("x.fit", b"pas un fit") is None and fichiers.lire_fichier("x.gpx", b"<rien") is None)
+existante = [{"id": "polar-1", "debut": act_gpx.get("debut", "")[:16].replace(" ", "T") + ":40", "sport": "trail"}]
+verifier("doublon : même sortie arrivée par Polar (même famille, 3 min près) ignorée", fichiers.doublon(act_gpx, existante))
+verifier("doublon : autre sport le même jour gardé", not fichiers.doublon(act_gpx, [{**existante[0], "sport": "velo"}]))
+
 # ---------- Zones ----------
 verifier("zone d'une FC", zones.zone_de(150, [130, 145, 160, 170]) == 2)
 

@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icones/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icones/icone-192.png">
 <link rel="manifest" href="manifest.json">
-<meta name="app-version" content="2026-11-28.3">
+<meta name="app-version" content="2026-11-28.4">
 <title>Cloach</title>
 <style>
   /* ---------- Couleurs (clair / sombre) ---------- */
@@ -657,6 +657,15 @@
     <div class="carte" id="cartePolar" hidden>
       <h2>Polar</h2>
       <div id="blocPolar"></div>
+    </div>
+
+    <div class="carte" id="carteFichiers" hidden>
+      <h2 id="titreFichiers">Importer des fichiers de sorties</h2>
+      <div id="texteFichiers"></div>
+      <label class="btn secondaire" style="display:inline-block; margin-top:8px">📂 Choisir des fichiers
+        <input type="file" id="choixFichiers" multiple accept=".fit,.gpx,.tcx,.zip,.gz" hidden>
+      </label>
+      <p class="statut" id="statutFichiers"></p>
     </div>
 
     <div class="carte" id="carteStrava" hidden>
@@ -2249,6 +2258,52 @@ async function recupererPolar(zone) {
     statut($('#statutPolar') || zone, `✓ ${r.nombre} sortie${r.nombre > 1 ? 's' : ''} récupérée${r.nombre > 1 ? 's' : ''}.`);
   } catch (err) { statut($('#statutPolar') || zone, 'Polar ne répond pas : ' + err.message, true); }
 }
+
+/* ---------- Import de fichiers (FIT, GPX, TCX, zip) ---------- */
+// Pour ceux qui n'ont pas Garmin : l'historique Polar au-delà de 30 jours, les autres montres (Suunto, Coros, Apple…)
+// et l'archive Strava. Jamais montré à un compte Garmin : ses sorties arrivent déjà toutes seules.
+function afficherFichiers() {
+  const carte = $('#carteFichiers');
+  carte.hidden = !session() || !!etat.garmin?.connecte;
+  if (carte.hidden) return;
+  const polar = !!etat.polar?.connecte;
+  $('#titreFichiers').textContent = polar ? 'Ton historique Polar plus ancien' : 'Importer des fichiers de sorties';
+  $('#texteFichiers').innerHTML = polar
+    ? '<p class="muted petit">Polar ne donne à Cloach que les 30 derniers jours. Pour le passé, sur flow.polar.com : ouvre une séance → Exporter → FIT (ou un zip de plusieurs séances), puis dépose les fichiers ici. Les séances déjà présentes ne sont pas doublées.</p>'
+    : `<p class="muted petit">Une autre montre (Suunto, Coros, Apple Watch…) ou Strava : dépose tes sorties en fichiers <b>.fit</b>, <b>.gpx</b> ou <b>.tcx</b>, ou une archive <b>.zip</b>. Ton coach les lit comme les autres, avec leur courbe de FC et d'allure.</p>
+      <ul class="muted petit" style="margin:6px 0 0; padding-left:18px">
+        <li>Strava : Paramètres → Mon compte → Télécharger ou supprimer votre compte → Demander une archive, puis dépose le .zip reçu par e-mail.</li>
+        <li>Suunto, Coros : exporte chaque sortie en FIT depuis l'app ou le site de la marque.</li>
+      </ul>`;
+}
+const lireEnBase64 = (fichier) => new Promise((ok, ko) => {
+  const lecteur = new FileReader();
+  lecteur.onload = () => ok(String(lecteur.result).split(',')[1] || '');
+  lecteur.onerror = () => ko(new Error('fichier illisible'));
+  lecteur.readAsDataURL(fichier);
+});
+$('#choixFichiers').addEventListener('change', async (e) => {
+  const liste = [...e.target.files];
+  e.target.value = '';
+  if (!liste.length) return;
+  const zone = $('#statutFichiers');
+  const total = { importees: 0, doublons: 0, illisibles: 0 };
+  for (const [i, f] of liste.entries()) {
+    if (f.size > 40 * 1024 * 1024) { total.illisibles += 1; continue; }
+    statut(zone, `Import ${i + 1} / ${liste.length} : ${f.name}… (jusqu'à 30 secondes de plus si le serveur dormait)`);
+    try {
+      const r = await appelerServeur('fichiers/importer', { nom: f.name, contenu: await lireEnBase64(f) });
+      for (const k of Object.keys(total)) total[k] += r[k] || 0;
+    } catch (err) {
+      statut(zone, `Échec sur ${f.name} : ${err.message}`, true);
+      return;
+    }
+  }
+  await chargerActivites();
+  statut(zone, `✓ ${total.importees} sortie${total.importees > 1 ? 's' : ''} importée${total.importees > 1 ? 's' : ''}`
+    + (total.doublons ? ` · ${total.doublons} déjà présente${total.doublons > 1 ? 's' : ''}` : '')
+    + (total.illisibles ? ` · ${total.illisibles} fichier${total.illisibles > 1 ? 's' : ''} illisible${total.illisibles > 1 ? 's' : ''}` : ''));
+});
 
 // Retour de Polar ou de Strava (#polar=ok, #strava=annule…)
 async function traiterRetourSource() {
@@ -4085,7 +4140,7 @@ function etapesGuide() {
       fait: !!(p.objectif || (p.sports || []).length), actions: [['Remplir', () => voirDansProfil('formProfil')]] },
     { titre: 'Brancher ta montre (Garmin ou Polar)', fait: !!sourceActive(), actions: [['Brancher', () => voirDansProfil('blocGarmin')]] },
     { titre: 'Importer ton historique', sous: 'Pour tes statistiques, et pour que Claude connaisse ton passé sportif.',
-      fait: activites.length > 0, actions: [['Importer', () => (sourceActive() ? ouvrirImport() : voirDansProfil('blocGarmin'))]] },
+      fait: activites.length > 0, actions: [['Importer', () => (sourceActive() === 'garmin' ? ouvrirImport() : etat.garmin?.connecte ? voirDansProfil('blocGarmin') : voirDansProfil('carteFichiers'))]] },
     { titre: 'Brancher Cloach dans ton Claude', sous: 'Une seule fois, dans les réglages de Claude (il faut une offre qui permet les connecteurs personnalisés).',
       fait: !!(guide.claude || etat.plan || etat.analyse || etat.avisDuJour),
       actions: [['Voir comment', () => voirDansProfil('carteClaude')], ['C\'est fait', cocher('claude')]] },
@@ -4165,6 +4220,7 @@ function toutAfficher() {
   afficherProfil();
   afficherGarmin();
   afficherSources();
+  afficherFichiers();
   afficherZones();
   afficherMemoire();
   afficherCalendrier();

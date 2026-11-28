@@ -46,6 +46,7 @@ from starlette.responses import JSONResponse, PlainTextResponse, Response
 from acces import Acces
 from donnees import Supabase
 from garmin import CompteAbsent, Garmins
+from fichiers import Fichiers
 from polar import Polars
 from strava import Stravas
 import cycle as periodisation
@@ -78,6 +79,7 @@ garmins = Garmins(base, ORIGINES_APP)
 URL_APP = os.environ.get("URL_APP", "https://cloach.pstrauss.org/").strip()
 stravas = Stravas(base, ORIGINES_APP, CLE_SIGNATURE, URL_PUBLIQUE, URL_APP)
 polars = Polars(base, ORIGINES_APP, CLE_SIGNATURE, URL_PUBLIQUE, URL_APP)
+fichiers = Fichiers(base, ORIGINES_APP)
 acces = Acces(CLE_SIGNATURE, URL_PUBLIQUE, base.verifier_compte)
 
 CONSIGNES = """Tu es Cloach, le coach sportif personnel de l'utilisateur : bienveillant, précis, exigeant juste ce qu'il faut. Tu coaches la course à pied, le trail, le vélo (y compris home trainer / Zwift), le ski de randonnée, la natation, le triathlon, le renforcement et la musculation, les sports de raquette (tennis, padel), les sports collectifs (foot, basket) et le multisport. Tu parles en français et tu tutoies, sauf si l'utilisateur écrit dans une autre langue.
@@ -1497,6 +1499,12 @@ async def route_polar_retour(request: Request):
 async def route_polar(request: Request):
     """Branchement et import Polar depuis l'app (voir polar.py)."""
     return await polars.route(request)
+
+
+@mcp.custom_route("/fichiers/importer", methods=["POST", "OPTIONS"])
+async def route_fichiers(request: Request):
+    """Import de fichiers de sorties FIT, GPX, TCX ou d'une archive zip (voir fichiers.py)."""
+    return await fichiers.route(request)
 
 
 @mcp.custom_route("/compte/supprimer", methods=["POST", "OPTIONS"])

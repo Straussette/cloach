@@ -119,6 +119,15 @@ class CompteAbsent(RuntimeError):
 ESSAIS_CONNEXION = Frein(6, 15 * 60)
 
 
+
+def _ident(id_activite: str) -> str:
+    """Identifiant d'activité : numérique pour Garmin (« 123 » ou 123.0 → « 123 »), tel quel sinon (fichier-…, polar-…)."""
+    texte = str(id_activite).strip()
+    try:
+        return str(int(float(texte)))
+    except ValueError:
+        return texte
+
 class Garmins:
     def __init__(self, base: Supabase, origines: set[str]) -> None:
         self.base = base
@@ -307,6 +316,8 @@ class Garmins:
                 return json.loads(gzip.decompress(brut)), False
         except Exception as e:
             print(f"Lecture du profil {id_activite} : {type(e).__name__} : {e}", flush=True)
+        if not str(id_activite).isdigit():  # sortie importée d'un fichier ou de Polar : seulement le profil gardé
+            return {}, False
         details = self.appeler(uid, "get_activity_details", str(int(id_activite)), 4000, 0) or {}
         index = [(d.get("key"), d.get("metricsIndex")) for d in details.get("metricDescriptors") or []
                  if d.get("key") in self.CLES_SERIE and isinstance(d.get("metricsIndex"), int)]
@@ -323,7 +334,7 @@ class Garmins:
     def vap(self, uid: str, id_activite: str, sport: str | None = None) -> dict[str, Any]:
         """Calcule la VAP et l'analyse par terrain d'une sortie à partir de son profil détaillé (copie gardée,
         sinon un appel à Garmin), et les enregistre avec l'activité. À vélo : pas de VAP."""
-        details, garmin_appele = self.details(uid, str(int(id_activite)))
+        details, garmin_appele = self.details(uid, _ident(id_activite))
         velo = sport == "velo"
         resultat: dict[str, Any] = {} if velo else vap.calculer(details) or {}
         analyse = terrains.analyser(details, "velo" if velo else "course")
@@ -335,7 +346,7 @@ class Garmins:
     def courbe(self, uid: str, id_activite: str) -> dict[str, Any]:
         """Courbe d'une sortie (FC, allure ou vitesse, puissance, altitude), temps dans chaque zone de FC de
         l'athlète et kilomètres un par un, d'après le profil détaillé (copie gardée, sinon un appel à Garmin)."""
-        details, _ = self.details(uid, str(int(id_activite)))
+        details, _ = self.details(uid, _ident(id_activite))
         cles = {d.get("key") for d in details.get("metricDescriptors") or []}
         velo = "directBikeCadence" in cles
         series = terrains.lire_series(details, velo)

@@ -1,0 +1,2 @@
+Fichier de sortie d exemple pour les tests de l import (tests/serveur_test.py).
+course.fit : tire des tests de python-fitparse (https://github.com/dtcooper/python-fitparse, licence MIT).

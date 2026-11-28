@@ -355,6 +355,7 @@ async def contexte_du_jour() -> dict[str, Any]:
         "garmin_branche": garmin,
         "strava_branche": await anyio.to_thread.run_sync(lambda: bool(base.lire_jetons_strava(uid))),
         "polar_branche": await anyio.to_thread.run_sync(lambda: bool(polars.configure and base.lire_jetons_polar(uid))),
+        "polar_disponible": polars.configure,  # le serveur a un client Polar : un athlète sans Garmin peut brancher sa montre
     }
 
 

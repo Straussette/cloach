@@ -305,6 +305,33 @@ existante = [{"id": "polar-1", "debut": act_gpx.get("debut", "")[:16].replace(" 
 verifier("doublon : même sortie arrivée par Polar (même famille, 3 min près) ignorée", fichiers.doublon(act_gpx, existante))
 verifier("doublon : autre sport le même jour gardé", not fichiers.doublon(act_gpx, [{**existante[0], "sport": "velo"}]))
 
+# ---------- intervals.icu ----------
+import intervals  # noqa: E402
+
+base_iv = {"id": "i555", "start_date_local": "2026-11-20T07:15:00", "type": "TrailRun", "name": "Trail du matin",
+           "distance": 15400.0, "moving_time": 6000, "total_elevation_gain": 820.0, "average_heartrate": 141,
+           "max_heartrate": 170, "icu_training_load": 120, "source": "SUUNTO"}
+a_iv = intervals.vers_activite(base_iv)
+verifier("intervals.icu : sortie Suunto convertie", a_iv and a_iv["id"] == "intervals-i555" and a_iv["source"] == "intervals"
+         and a_iv["sport"] == "trail" and a_iv["distance_km"] == 15.4 and a_iv["duree_min"] == 100.0
+         and a_iv["denivele_m"] == 820 and a_iv["charge"] == 120)
+verifier("intervals.icu : sortie venue de Strava écartée (coquille vide)",
+         intervals.vers_activite({**base_iv, "source": "STRAVA"}) is None
+         and intervals.vers_activite({"id": "x", "start_date_local": "2026-11-20T07:00:00", "_note": "STRAVA activities are not available via the API"}) is None)
+verifier("intervals.icu : sortie venue de Garmin écartée", intervals.vers_activite({**base_iv, "source": "GARMIN_CONNECT"}) is None)
+for type_, attendu in (("Run", "course"), ("VirtualRide", "velo"), ("Ride", "velo"), ("Swim", "natation"),
+                       ("WeightTraining", "renfo"), ("BackcountrySki", "ski_rando"), ("Hike", "autre")):
+    verifier(f"intervals.icu : type {type_} → {attendu}", intervals.sport_de(type_) == attendu)
+flux = [{"type": "time", "data": list(range(0, 600, 2))}, {"type": "distance", "data": [i * 6.0 for i in range(300)]},
+        {"type": "altitude", "data": [100 + i * 0.2 for i in range(300)]}, {"type": "heartrate", "data": [140 + i % 10 for i in range(300)]},
+        {"type": "cadence", "data": [85] * 300}]
+det_iv = intervals.vers_details(flux, False)
+import terrains as _terrains  # noqa: E402
+serie_iv = _terrains.lire_series(det_iv, False) if det_iv else None
+verifier("intervals.icu : mesures point par point lisibles par la courbe (cadence en pas par minute)",
+         bool(serie_iv) and bool(courbe.resumer(serie_iv, False)["courbe"]) and max(c for c in serie_iv["cadence"] if c) == 170)
+verifier("intervals.icu : mesures incomplètes ignorées", intervals.vers_details([{"type": "time", "data": [1, 2]}], False) is None)
+
 # ---------- Zones ----------
 verifier("zone d'une FC", zones.zone_de(150, [130, 145, 160, 170]) == 2)
 

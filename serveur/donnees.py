@@ -211,6 +211,19 @@ class Supabase:
                             params={"user_id": f"eq.{uid}"})
         r.raise_for_status()
 
+    # ---------- Clé intervals.icu (même principe) ----------
+
+    def lire_jetons_intervals(self, uid: str) -> str | None:
+        return self._lire_jetons("intervals_comptes", uid)
+
+    def ecrire_jetons_intervals(self, uid: str, jetons: str) -> None:
+        self._ecrire_jetons("intervals_comptes", uid, jetons)
+
+    def supprimer_jetons_intervals(self, uid: str) -> None:
+        r = requests.delete(f"{self.url}/rest/v1/intervals_comptes", headers=self.entetes, timeout=10,
+                            params={"user_id": f"eq.{uid}"})
+        r.raise_for_status()
+
     def _lire_jetons(self, table: str, uid: str) -> str | None:
         r = requests.get(f"{self.url}/rest/v1/{table}", headers=self.entetes, timeout=10,
                          params={"select": "jetons", "user_id": f"eq.{uid}"})

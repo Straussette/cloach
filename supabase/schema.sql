@@ -84,6 +84,15 @@ create table if not exists public.polar_comptes (
 alter table public.polar_comptes enable row level security;
 revoke all on public.polar_comptes from anon, authenticated;
 
+-- intervals_comptes : clé d'API intervals.icu chiffrée par le serveur, comme polar_comptes (aucune règle RLS).
+create table if not exists public.intervals_comptes (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  jetons  text not null,
+  maj     timestamptz not null default now()
+);
+alter table public.intervals_comptes enable row level security;
+revoke all on public.intervals_comptes from anon, authenticated;
+
 -- retours : messages « Donner mon avis » des testeurs. L'app peut en ajouter mais pas les relire ;
 --           on les lit dans le tableau de bord Supabase (jointure sur auth.users pour l'e-mail).
 create table if not exists public.retours (

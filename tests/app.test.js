@@ -112,6 +112,8 @@ async function ouvrir(navigateur, base, { theme = 'light', etat = ETAT, session 
     if (u.includes('/garmin/records')) return r.fulfill({ json: { records: [] } });
     if (u.includes('/fichiers/importer')) return r.fulfill({ json: { importees: 2, doublons: 1, illisibles: 0 } });
     if (u.includes('/importer')) return r.fulfill({ json: { nombre: u.includes('/polar/') ? 3 : 0 } });
+    if (u.includes('/intervals/brancher')) return r.fulfill({ json: { connecte: true, nom: 'Test Intervals' } });
+    if (u.includes('/intervals/etat')) return r.fulfill({ json: { connecte: !!etat?.intervals?.connecte } });
     if (u.includes('/polar/etat')) return r.fulfill({ json: polar });
     if (u.includes('/polar/lien')) return r.fulfill({ json: { url: base + '/index.html#polar=annule' } });
     if (u.includes('/polar/')) return r.fulfill({ json: polar });
@@ -321,6 +323,7 @@ async function casParticuliers(navigateur, base) {
     await onglet('profil');
     await attendu('carte Polar avec « Brancher »', page.$eval('#cartePolar', (c) => !c.hidden && !!c.querySelector('[data-brancher-source="polar"]')));
     await attendu('carte d\'import de fichiers visible sans montre', page.$eval('#carteFichiers', (c) => !c.hidden && c.textContent.includes('Strava')));
+    await attendu('carte intervals.icu visible sans montre', page.$eval('#carteIntervals', (c) => !c.hidden && !!c.querySelector('#formIntervals')));
     await page.setInputFiles('#choixFichiers', [{ name: 'sortie.fit', mimeType: 'application/octet-stream', buffer: Buffer.from('FIT') }]);
     await page.waitForTimeout(600);
     await page.waitForFunction(() => /importée|Échec/.test(document.querySelector('#statutFichiers').textContent), null, { timeout: 5000 }).catch(() => {});
@@ -335,6 +338,7 @@ async function casParticuliers(navigateur, base) {
     await onglet('profil');
     await attendu('carte Polar masquée quand Garmin est branché', page.$eval('#cartePolar', (c) => c.hidden));
     await attendu('import de fichiers jamais montré à un compte Garmin', page.$eval('#carteFichiers', (c) => c.hidden));
+    await attendu('intervals.icu jamais montré à un compte Garmin', page.$eval('#carteIntervals', (c) => c.hidden));
   });
   const avecPolar = { ...ETAT, garmin: { connecte: false }, polar: { connecte: true, nom: 'Test Polar', dernierImport: jour(-1) } };
   await cas('Polar branché', { etat: avecPolar, polar: { configure: true, connecte: true, nom: 'Test Polar' } }, async ({ page, attendu, onglet, liensClaude }) => {
@@ -342,6 +346,7 @@ async function casParticuliers(navigateur, base) {
     await onglet('profil');
     await attendu('carte Polar « branché »', page.$eval('#blocPolar', (b) => b.textContent.includes('branché') && b.textContent.includes('Test Polar')));
     await attendu('import de fichiers présenté pour l\'historique Polar', page.$eval('#carteFichiers', (c) => !c.hidden && c.textContent.includes('historique Polar')));
+    await attendu('intervals.icu masqué quand Polar est branché', page.$eval('#carteIntervals', (c) => c.hidden));
     await page.click('[data-importer-source="polar"]'); await page.waitForTimeout(500);
     await attendu('récupération des 30 derniers jours Polar', page.$eval('#statutPolar', (s) => s.textContent.includes('3 sorties')));
     await liensClaude('body');
@@ -421,7 +426,7 @@ async function casParticuliers(navigateur, base) {
   });
 
   // Mode aperçu (administrateurs) : compte fictif, aucune requête réelle, le vrai compte n'est pas touché
-  for (const type of ['polar', 'fichiers', 'garmin']) {
+  for (const type of ['polar', 'intervals', 'fichiers', 'garmin']) {
     const page = await navigateur.newPage({ viewport: { width: 390, height: 844 } });
     const erreursA = [], sorties = [];
     page.on('pageerror', (e) => erreursA.push(e.message));
@@ -454,6 +459,7 @@ async function casParticuliers(navigateur, base) {
     if (type === 'polar' && !(verif.polar && verif.fichiers)) p('carte Polar branchée et import d\'historique attendus');
     if (type === 'fichiers' && !verif.fichiers) p('carte d\'import de fichiers attendue');
     if (type === 'garmin' && verif.fichiers) p('import de fichiers montré à un compte Garmin');
+    if (type === 'intervals' && verif.fichiers) p('import de fichiers montré à un compte intervals.icu');
     if (sorties.some((u) => /supabase\.co|api\.cloach/.test(u))) p(`requête réelle partie : ${sorties.find((u) => /supabase\.co|api\.cloach/.test(u))}`);
     for (const e of erreursA) p(`erreur JS : ${e}`);
     // Le vrai compte n'a pas bougé (relu sans le mode aperçu)
@@ -462,6 +468,18 @@ async function casParticuliers(navigateur, base) {
     if (apres !== 'VRAI') p(`vrai compte modifié par l'aperçu (prénom ${apres})`);
     await page.close();
   }
+
+  // intervals.icu : branchement par clé d'API, puis la source passe à intervals.icu et l'import de fichiers disparaît
+  await cas('branchement intervals.icu', { etat: { ...ETAT, garmin: { connecte: false } } }, async ({ page, attendu, onglet }) => {
+    await onglet('profil');
+    await page.fill('#iv-athlete', 'i123456'); await page.fill('#iv-cle', 'abcdefghij1234567890');
+    await page.click('#formIntervals button[type="submit"]'); await page.waitForTimeout(600);
+    await attendu('compte intervals.icu noté branché', page.evaluate(() => etat.intervals?.connecte === true && sourceActive() === 'intervals'));
+    await attendu('carte intervals.icu « branché »', page.$eval('#blocIntervals', (b) => b.textContent.includes('Test Intervals')));
+    await attendu('import de l\'historique proposé après le branchement', page.$eval('#dlgImport', (d) => d.open));
+    await page.evaluate(() => document.querySelector('#dlgImport').close());
+    await attendu('import de fichiers masqué avec intervals.icu', page.$eval('#carteFichiers', (c) => c.hidden));
+  });
 
   // Nouveau compte : connecté, rien sur le serveur : carte « Bien démarrer »
   await cas('nouveau compte', { etat: null }, async ({ page, attendu, onglet, liensClaude }) => {

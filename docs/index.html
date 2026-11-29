@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icones/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icones/icone-192.png">
 <link rel="manifest" href="manifest.json">
-<meta name="app-version" content="2026-11-28.6">
+<meta name="app-version" content="2026-11-29.1">
 <title>Cloach</title>
 <style>
   /* ---------- Couleurs (clair / sombre) ---------- */
@@ -661,6 +661,11 @@
       <div id="blocPolar"></div>
     </div>
 
+    <div class="carte" id="carteIntervals" hidden>
+      <h2>Autre montre (Suunto, Coros…) : intervals.icu</h2>
+      <div id="blocIntervals"></div>
+    </div>
+
     <div class="carte" id="carteFichiers" hidden>
       <h2 id="titreFichiers">Importer des fichiers de sorties</h2>
       <div id="texteFichiers"></div>
@@ -692,7 +697,7 @@
     </div>
 
     <p class="muted petit pied"><a href="confidentialite.html">Confidentialité</a> · <button class="btn discret" type="button" id="btnAfficherGuide">Guide de démarrage</button></p>
-    <p class="muted petit pied" id="lienApercu" hidden>👀 Voir l'app comme un utilisateur : <a href="#apercu=polar" target="_blank" rel="noopener">Polar</a> · <a href="#apercu=fichiers" target="_blank" rel="noopener">sans montre</a> · <a href="#apercu=garmin" target="_blank" rel="noopener">Garmin</a></p>
+    <p class="muted petit pied" id="lienApercu" hidden>👀 Voir l'app comme un utilisateur : <a href="#apercu=polar" target="_blank" rel="noopener">Polar</a> · <a href="#apercu=intervals" target="_blank" rel="noopener">Suunto / Coros</a> · <a href="#apercu=fichiers" target="_blank" rel="noopener">sans montre</a> · <a href="#apercu=garmin" target="_blank" rel="noopener">Garmin</a></p>
     <p class="muted petit pied" id="versionApp"></p>
   </section>
 </main>
@@ -820,12 +825,12 @@
 // index.html#apercu=polar | fichiers | garmin : l'app avec un compte fictif, pour voir ce que voit un utilisateur
 // de chaque type sans toucher à son propre compte. Dans cet onglet, rien n'est écrit dans le stockage local et
 // aucune requête ne part vers Supabase ni vers le serveur : tout est intercepté ici et reçoit une réponse fictive.
-const APERCU = (location.hash.match(/apercu=(garmin|polar|fichiers)/) || [])[1] || null;
+const APERCU = (location.hash.match(/apercu=(garmin|polar|intervals|fichiers)/) || [])[1] || null;
 if (APERCU) {
   const jourA = (d) => { const x = new Date(); x.setDate(x.getDate() + d); return x.toISOString().slice(0, 10); };
   const lundiA = (() => { const x = new Date(); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x.toISOString().slice(0, 10); })();
   const decaleA = (j, d) => { const x = new Date(j + 'T12:00:00'); x.setDate(x.getDate() + d); return x.toISOString().slice(0, 10); };
-  const prefixe = { garmin: '', polar: 'polar-', fichiers: 'fichier-' }[APERCU];
+  const prefixe = { garmin: '', polar: 'polar-', intervals: 'intervals-', fichiers: 'fichier-' }[APERCU];
   const activitesA = [];
   for (let i = 1; i < 42; i++) {
     if (i % 7 === 3 || i % 7 === 6) continue;
@@ -840,6 +845,7 @@ if (APERCU) {
     maj: 1, profil: { prenom: 'Démo', objectif: 'Trail 30 km', dateObjectif: jourA(84), niveau: 'intermediaire', seancesSemaine: 4 },
     garmin: { connecte: APERCU === 'garmin', nom: 'Démo', dernierImport: jourA(0) },
     polar: APERCU === 'polar' ? { connecte: true, nom: 'Démo', dernierImport: jourA(0) } : { connecte: false },
+    intervals: APERCU === 'intervals' ? { connecte: true, nom: 'Démo', dernierImport: jourA(0) } : { connecte: false },
     strava: { connecte: false }, journal: [], commentaires: {}, memoire: [], evenements: [],
     plan: { cree: jourA(-5), resume: 'Plan d\'exemple du mode aperçu.', conseils: [], semaines: [0, 1, 2].map((k) => ({ debut: decaleA(lundiA, 7 * k), seances: [
       seanceA(`a${k}`, decaleA(lundiA, 7 * k + 1), 'course', 'Footing'), seanceA(`b${k}`, decaleA(lundiA, 7 * k + 3), 'course', 'Seuil', 'soutenu'),
@@ -874,6 +880,7 @@ if (APERCU) {
     if (u.includes('api.cloach.pstrauss.org')) {
       const chemin = u.split('api.cloach.pstrauss.org')[1] || '';
       if (chemin.startsWith('/polar/etat')) return reponse({ configure: true, connecte: APERCU === 'polar', nom: 'Démo' });
+      if (chemin.startsWith('/intervals/etat')) return reponse({ connecte: APERCU === 'intervals', nom: 'Démo' });
       if (chemin.startsWith('/garmin/etat')) return reponse({ connecte: APERCU === 'garmin', admin: false });
       if (chemin.startsWith('/garmin/repartition')) return reponse({ semaines: [], total: [0, 0, 0, 0, 0] });
       if (chemin.startsWith('/garmin/records')) return reponse({ records: [] });
@@ -886,7 +893,7 @@ if (APERCU) {
   addEventListener('DOMContentLoaded', () => {
     const bandeau = document.createElement('div');
     bandeau.className = 'bandeau-apercu';
-    const noms = { garmin: 'Garmin', polar: 'Polar', fichiers: 'sans montre (fichiers)' };
+    const noms = { garmin: 'Garmin', polar: 'Polar', intervals: 'intervals.icu (Suunto, Coros…)', fichiers: 'sans montre (fichiers)' };
     bandeau.innerHTML = `<b>👀 Aperçu · compte fictif ${noms[APERCU]}</b> · rien n'est enregistré<br>`
       + Object.keys(noms).map((k) => k === APERCU ? `<span>${noms[k]}</span>` : `<a href="#apercu=${k}" onclick="setTimeout(() => location.reload())">${noms[k]}</a>`).join(' · ');
     document.body.prepend(bandeau);
@@ -975,11 +982,12 @@ function statut(el, texte, erreur = false) {
 /* ---------- État de l'app ---------- */
 // { maj, profil, plan: { cree, resume, conseils, semaines: [{ debut, theme, seances: [...] }] }, journal: [...], garmin: { connecte, nom } }
 // Il est partagé avec le serveur MCP : Claude y écrit le plan, le journal et le profil.
-const ETAT_VIDE = () => ({ maj: 0, profil: {}, plan: null, journal: [], commentaires: {}, garmin: { connecte: false }, polar: { connecte: false }, strava: { connecte: false } });
+const ETAT_VIDE = () => ({ maj: 0, profil: {}, plan: null, journal: [], commentaires: {}, garmin: { connecte: false }, polar: { connecte: false }, intervals: { connecte: false }, strava: { connecte: false } });
 let etat = Object.assign(ETAT_VIDE(), lireLocal(CLE_ETAT) || {});
 // Source des activités : Garmin en priorité, sinon Polar, sinon Strava (deux à la fois créeraient des doublons)
-const sourceActive = () => (etat.garmin?.connecte ? 'garmin' : etat.polar?.connecte ? 'polar' : etat.strava?.connecte ? 'strava' : null);
-const NOMS_SOURCES = { garmin: 'Garmin', polar: 'Polar', strava: 'Strava' };
+const sourceActive = () => (etat.garmin?.connecte ? 'garmin' : etat.polar?.connecte ? 'polar'
+  : etat.intervals?.connecte ? 'intervals' : etat.strava?.connecte ? 'strava' : null);
+const NOMS_SOURCES = { garmin: 'Garmin', polar: 'Polar', intervals: 'intervals.icu', strava: 'Strava' };
 // Strava est prêt côté code mais pas encore activé (application Strava à créer) : carte masquée
 const STRAVA_ACTIF = false;
 
@@ -1173,7 +1181,7 @@ async function apresConnexion() {
   await synchroniser();
   toutAfficher();
   // Les activités viennent de Supabase : on ne les fait pas attendre le réveil du serveur (vérification Garmin)
-  await Promise.all([chargerActivites(), verifierGarmin().then(verifierSources)]);
+  await Promise.all([chargerActivites(), verifierGarmin().then(() => Promise.all([verifierSources(), verifierIntervals()]))]);
   mettreAJourHistorique();
 }
 
@@ -2339,12 +2347,73 @@ async function recupererPolar(zone) {
   } catch (err) { statut($('#statutPolar') || zone, 'Polar ne répond pas : ' + err.message, true); }
 }
 
+/* ---------- intervals.icu (relais des montres Suunto, Coros…) ---------- */
+// Pour qui n'a ni Garmin ni Polar : la montre est reliée à intervals.icu (gratuit), l'athlète colle ici sa clé d'API
+// et son numéro d'athlète ; le serveur importe ensuite ses sorties comme pour les autres sources (intervals/importer).
+function afficherIntervals() {
+  const carte = $('#carteIntervals');
+  const compte = etat.intervals || {};
+  carte.hidden = !session() || (!compte.connecte && (!!etat.garmin?.connecte || !!etat.polar?.connecte));
+  if (carte.hidden) return;
+  const bloc = $('#blocIntervals');
+  if (compte.connecte) {
+    bloc.innerHTML = `<p>⌚ Compte intervals.icu branché${compte.nom ? ` (<b>${esc(compte.nom)}</b>)` : ''}. Cloach importe tes sorties ; Claude les lit avec leur courbe de FC et d'allure.</p>
+      <p class="muted petit">Les sorties venues de Strava ne passent pas (Strava l'interdit) : relie ta montre directement à intervals.icu.</p>
+      <p class="muted petit">${compte.dernierImport ? `Sorties récupérées (mises à jour le ${esc(dateLisible(compte.dernierImport, false))}).` : 'Historique pas encore importé.'}</p>
+      <div class="rangee">
+        <button class="btn secondaire" type="button" id="btnIntervalsImport">${compte.dernierImport ? 'Réimporter l\'historique' : 'Importer mon historique'}</button>
+        <button class="btn danger" type="button" id="btnIntervalsDebrancher">Débrancher intervals.icu</button>
+      </div>`;
+    $('#btnIntervalsImport').onclick = ouvrirImport;
+    $('#btnIntervalsDebrancher').onclick = async () => {
+      if (!confirm('Débrancher intervals.icu ? Cloach n\'importera plus tes nouvelles sorties.')) return;
+      try { await appelerServeur('intervals/deconnexion'); } catch (e) { alert('Échec : ' + e.message); return; }
+      await modifier(() => { etat.intervals = { connecte: false }; });
+      toutAfficher();
+    };
+    return;
+  }
+  bloc.innerHTML = `<p class="muted">Une montre Suunto, Coros, Wahoo… ? Relie-la à <b>intervals.icu</b> (gratuit) : Cloach y récupère tes sorties automatiquement, historique compris.</p>
+    <ol class="muted petit" style="padding-left:18px; margin:6px 0 10px">
+      <li>Crée ton compte sur intervals.icu et relie ta montre (Paramètres → Connexions : Suunto, Coros…). Pas Strava : ses sorties ne passent pas.</li>
+      <li>Dans intervals.icu : Paramètres → Developer Settings → copie ta <b>clé d'API</b> et ton <b>numéro d'athlète</b> (de la forme i123456).</li>
+      <li>Colle-les ici.</li>
+    </ol>
+    <form class="champs" id="formIntervals">
+      <label>Numéro d'athlète<input type="text" id="iv-athlete" placeholder="i123456" autocomplete="off" required></label>
+      <label>Clé d'API<input type="password" id="iv-cle" autocomplete="off" required></label>
+      <button class="btn" type="submit">Brancher intervals.icu</button>
+      <p class="statut" id="statutIntervals"></p>
+    </form>`;
+  $('#formIntervals').onsubmit = async (e) => {
+    e.preventDefault();
+    statut($('#statutIntervals'), 'Vérification auprès d\'intervals.icu… (jusqu\'à 30 secondes si le serveur dormait)');
+    try {
+      const r = await appelerServeur('intervals/brancher', { athlete: $('#iv-athlete').value.trim(), cle: $('#iv-cle').value.trim() });
+      await modifier(() => { etat.intervals = { connecte: true, nom: r.nom || '' }; });
+      toutAfficher();
+      ouvrirImport();
+    } catch (err) { statut($('#statutIntervals'), err.message, true); }
+  };
+}
+async function verifierIntervals() {
+  if (!session() || etat.garmin?.connecte || etat.polar?.connecte) return;
+  try {
+    const r = await appelerServeur('intervals/etat');
+    if (r.connecte !== !!etat.intervals?.connecte) {
+      await modifier(() => { etat.intervals = { ...(etat.intervals || {}), connecte: r.connecte, nom: r.nom || '' }; });
+      afficherIntervals();
+    }
+  } catch { /* serveur endormi : on garde l'état connu */ }
+}
+
 /* ---------- Import de fichiers (FIT, GPX, TCX, zip) ---------- */
 // Pour ceux qui n'ont pas Garmin : l'historique Polar au-delà de 30 jours, les autres montres (Suunto, Coros, Apple…)
 // et l'archive Strava. Jamais montré à un compte Garmin : ses sorties arrivent déjà toutes seules.
 function afficherFichiers() {
   const carte = $('#carteFichiers');
-  carte.hidden = !session() || !!etat.garmin?.connecte;
+  // Ni pour Garmin, ni pour intervals.icu (ses sorties arrivent déjà toutes seules)
+  carte.hidden = !session() || !!etat.garmin?.connecte || !!etat.intervals?.connecte;
   if (carte.hidden) return;
   const polar = !!etat.polar?.connecte;
   $('#titreFichiers').textContent = polar ? 'Ton historique Polar plus ancien' : 'Importer des fichiers de sorties';
@@ -4307,6 +4376,7 @@ function toutAfficher() {
   afficherProfil();
   afficherGarmin();
   afficherSources();
+  afficherIntervals();
   afficherFichiers();
   afficherZones();
   afficherMemoire();

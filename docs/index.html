@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icones/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icones/icone-192.png">
 <link rel="manifest" href="manifest.json">
-<meta name="app-version" content="2026-11-29.1">
+<meta name="app-version" content="2026-11-29.2">
 <title>Cloach</title>
 <style>
   /* ---------- Couleurs (clair / sombre) ---------- */
@@ -4294,9 +4294,9 @@ function etapesGuide() {
     { titre: 'Créer ton compte Cloach', fait: !!session(), actions: [['Créer mon compte', () => voirDansProfil('blocCompte')]] },
     { titre: 'Remplir ton profil sportif', sous: 'Objectif, sports, jours disponibles : ton coach s\'en sert pour tout.',
       fait: !!(p.objectif || (p.sports || []).length), actions: [['Remplir', () => voirDansProfil('formProfil')]] },
-    { titre: 'Brancher ta montre (Garmin ou Polar)', fait: !!sourceActive(), actions: [['Brancher', () => voirDansProfil('blocGarmin')]] },
+    { titre: 'Brancher ta montre (Garmin, Polar, ou Suunto et Coros par intervals.icu)', fait: !!sourceActive(), actions: [['Brancher', () => voirDansProfil('blocGarmin')]] },
     { titre: 'Importer ton historique', sous: 'Pour tes statistiques, et pour que Claude connaisse ton passé sportif.',
-      fait: activites.length > 0, actions: [['Importer', () => (sourceActive() === 'garmin' ? ouvrirImport() : etat.garmin?.connecte ? voirDansProfil('blocGarmin') : voirDansProfil('carteFichiers'))]] },
+      fait: activites.length > 0, actions: [['Importer', () => (['garmin', 'intervals'].includes(sourceActive()) ? ouvrirImport() : etat.garmin?.connecte ? voirDansProfil('blocGarmin') : voirDansProfil('carteFichiers'))]] },
     { titre: 'Brancher Cloach dans ton Claude', sous: 'Une seule fois, dans les réglages de Claude (il faut une offre qui permet les connecteurs personnalisés).',
       fait: !!(guide.claude || etat.plan || etat.analyse || etat.avisDuJour),
       actions: [['Voir comment', () => voirDansProfil('carteClaude')], ['C\'est fait', cocher('claude')]] },

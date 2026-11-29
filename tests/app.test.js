@@ -479,6 +479,9 @@ async function casParticuliers(navigateur, base) {
     await attendu('import de l\'historique proposé après le branchement', page.$eval('#dlgImport', (d) => d.open));
     await page.evaluate(() => document.querySelector('#dlgImport').close());
     await attendu('import de fichiers masqué avec intervals.icu', page.$eval('#carteFichiers', (c) => c.hidden));
+    await page.evaluate(() => etapesGuide().find((e) => e.titre.startsWith('Importer')).actions[0][1]());
+    await attendu('« Bien démarrer » : l\'étape historique ouvre l\'import intervals.icu', page.$eval('#dlgImport', (d) => d.open));
+    await page.evaluate(() => document.querySelector('#dlgImport').close());
   });
 
   // Nouveau compte : connecté, rien sur le serveur : carte « Bien démarrer »

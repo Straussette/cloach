@@ -94,7 +94,7 @@ function serveur() {
 }
 
 // Ouvre l'app dans un onglet neuf, avec un état de compte donné (null = nouveau compte) et une session ou non
-async function ouvrir(navigateur, base, { theme = 'light', etat = ETAT, session = true, local = {}, polar = { configure: true, connecte: false }, adresse = '/index.html' } = {}) {
+async function ouvrir(navigateur, base, { theme = 'light', etat = ETAT, session = true, local = {}, activites = null, polar = { configure: true, connecte: false }, adresse = '/index.html' } = {}) {
   const erreurs = [], verifs = [];
   const page = await navigateur.newPage({ viewport: { width: 390, height: 844 }, colorScheme: theme });
   page.on('pageerror', (e) => erreurs.push(`erreur JS : ${e.message}${process.env.PILE ? '\n' + e.stack : ''}`));
@@ -104,7 +104,7 @@ async function ouvrir(navigateur, base, { theme = 'light', etat = ETAT, session 
     const u = r.request().url();
     if (u.startsWith(base)) return r.continue();
     if (u.includes('/rest/v1/donnees')) return r.fulfill({ json: r.request().method() === 'GET' && etat ? [{ data: etat }] : [] });
-    if (u.includes('/rest/v1/activites')) return r.fulfill({ json: etat ? ACTIVITES : [] });
+    if (u.includes('/rest/v1/activites')) return r.fulfill({ json: etat ? (activites || ACTIVITES) : [] });
     if (u.includes('/rest/v1/')) return r.fulfill({ json: [] });
     if (u.includes('/auth/v1/')) return r.fulfill({ json: {} });
     // Réponses du serveur dans leur vraie forme (voir zones.repartition(), garmin.py)
@@ -346,6 +346,7 @@ async function casParticuliers(navigateur, base) {
     await onglet('profil');
     await attendu('carte Polar « branché »', page.$eval('#blocPolar', (b) => b.textContent.includes('branché') && b.textContent.includes('Test Polar')));
     await attendu('import de fichiers présenté pour l\'historique Polar', page.$eval('#carteFichiers', (c) => !c.hidden && c.textContent.includes('historique Polar')));
+    await attendu('pas d\'alerte « historique Polar » quand des sorties sont là', page.$eval('#relanceJour', (e) => !e.querySelector('#relancePolar')));
     await attendu('intervals.icu masqué quand Polar est branché', page.$eval('#carteIntervals', (c) => c.hidden));
     await page.click('[data-importer-source="polar"]'); await page.waitForTimeout(500);
     await attendu('récupération des 30 derniers jours Polar', page.$eval('#statutPolar', (s) => s.textContent.includes('3 sorties')));
@@ -482,6 +483,14 @@ async function casParticuliers(navigateur, base) {
     await page.evaluate(() => etapesGuide().find((e) => e.titre.startsWith('Importer')).actions[0][1]());
     await attendu('« Bien démarrer » : l\'étape historique ouvre l\'import intervals.icu', page.$eval('#dlgImport', (d) => d.open));
     await page.evaluate(() => document.querySelector('#dlgImport').close());
+  });
+
+  // Polar branché sans aucune sortie : Polar ne donne pas le passé, l'app explique et mène à l'import de fichiers
+  await cas('Polar sans sortie', { etat: avecPolar, activites: [], polar: { configure: true, connecte: true, nom: 'Test Polar' } }, async ({ page, attendu }) => {
+    await page.waitForTimeout(400);
+    await attendu('alerte « historique Polar » dans le Calendrier', page.$eval('#relanceJour', (e) => e.textContent.includes('après') && !!e.querySelector('[data-voir-fichiers]')));
+    await page.click('[data-voir-fichiers]'); await page.waitForTimeout(500);
+    await attendu('le bouton mène à la carte d\'import, avec l\'export séance par séance', page.$eval('#carteFichiers', (c) => !c.hidden && c.textContent.includes('Exporter la séance') && !document.querySelector('#vueProfil, [data-vue="profil"]')?.hidden));
   });
 
   // Nouveau compte : connecté, rien sur le serveur : carte « Bien démarrer »

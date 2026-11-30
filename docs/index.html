@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icones/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icones/icone-192.png">
 <link rel="manifest" href="manifest.json">
-<meta name="app-version" content="2026-11-29.2">
+<meta name="app-version" content="2026-11-30.1">
 <title>Cloach</title>
 <style>
   /* ---------- Couleurs (clair / sombre) ---------- */
@@ -1733,7 +1733,7 @@ function htmlAvis() {
 
 function afficherJour() {
   $('#btnRecuperer').hidden = !(session() && sourceActive());
-  $('#relanceJour').innerHTML = htmlRelancePlan();
+  $('#relanceJour').innerHTML = htmlHistoriquePolar() + htmlRelancePlan();
   const ajd = jourISO();
   const lundi = lundiDe(jourChoisi);
   const dimanche = decaler(lundi, 6);
@@ -2418,7 +2418,13 @@ function afficherFichiers() {
   const polar = !!etat.polar?.connecte;
   $('#titreFichiers').textContent = polar ? 'Ton historique Polar plus ancien' : 'Importer des fichiers de sorties';
   $('#texteFichiers').innerHTML = polar
-    ? '<p class="muted petit">Polar ne donne à Cloach que les 30 derniers jours. Pour le passé, sur flow.polar.com : ouvre une séance → Exporter → FIT (ou un zip de plusieurs séances), puis dépose les fichiers ici. Les séances déjà présentes ne sont pas doublées.</p>'
+    ? `<p class="muted petit">Polar ne transmet à Cloach que les séances synchronisées après le branchement. Pour ton passé, sur un ordinateur :</p>
+      <ol class="muted petit" style="margin:6px 0 0; padding-left:18px">
+        <li>sur flow.polar.com, ouvre une séance (Journal), puis « Exporter la séance » et choisis <b>TCX</b> (ou FIT si proposé) ;</li>
+        <li>recommence pour les séances qui comptent (les plus récentes et les plus longues d'abord) ;</li>
+        <li>dépose ici tous les fichiers d'un coup (ou un .zip) : les séances déjà présentes ne sont pas doublées.</li>
+      </ol>
+      <p class="muted petit">L'export complet du compte Polar (« Télécharger mes données ») ne contient pas les fichiers des séances : passe par l'export séance par séance.</p>`
     : `<p class="muted petit">Une autre montre (Suunto, Coros, Apple Watch…) ou Strava : dépose tes sorties en fichiers <b>.fit</b>, <b>.gpx</b> ou <b>.tcx</b>, ou une archive <b>.zip</b>. Ton coach les lit comme les autres, avec leur courbe de FC et d'allure.</p>
       <ul class="muted petit" style="margin:6px 0 0; padding-left:18px">
         <li>Strava : Paramètres → Mon compte → Télécharger ou supprimer votre compte → Demander une archive, puis dépose le .zip reçu par e-mail.</li>
@@ -2510,6 +2516,7 @@ async function verifierGarmin() {
 // Copie locale d'abord (affichage immédiat), puis les données à jour depuis Supabase
 let activites = (lireLocal(CLE_SESSION) && lireLocal(CLE_ACTIVITES)) || [];
 let chargementActivites = false;
+let activitesLues = false; // au moins une lecture réussie depuis Supabase (pour ne pas conclure « aucune sortie » trop tôt)
 
 async function chargerActivites() {
   if (!session()) { activites = []; return; }
@@ -2530,6 +2537,7 @@ async function chargerActivites() {
       if (!page || page.length < 1000) break;
     }
     activites = lignes;
+    activitesLues = true;
     ecrireLocal(CLE_ACTIVITES, lignes);
   } catch (e) { console.warn('Activités', e); }
   chargementActivites = false;
@@ -4245,6 +4253,15 @@ function finPlan() {
   return jours.length ? jours.reduce((m, j) => (j > m ? j : m)) : null;
 }
 // Carte de relance : plan terminé ou qui se termine dans moins d'une semaine, ou pas encore de plan
+// Compte Polar sans aucune sortie : Polar ne donne pas le passé, on explique où le chercher
+function htmlHistoriquePolar() {
+  if (!session() || sourceActive() !== 'polar' || !activitesLues || activites.length) return '';
+  return `<div class="carte relance" id="relancePolar"><b>⌚ Ton historique Polar n'arrive pas tout seul</b>
+    <p class="muted petit">Polar ne transmet à Cloach que les séances synchronisées <b>après</b> le branchement : ta prochaine sortie arrivera toute seule. Pour ton passé, exporte tes séances depuis flow.polar.com et dépose-les dans Cloach.</p>
+    <button class="btn" type="button" data-voir-fichiers>📂 Importer mon historique Polar</button></div>`;
+}
+document.addEventListener('click', (e) => { if (e.target.closest('[data-voir-fichiers]')) voirDansProfil('carteFichiers'); });
+
 function htmlRelancePlan(classe = 'carte relance') {
   if (!session()) return '';
   const ajd = jourISO();

@@ -305,6 +305,13 @@ existante = [{"id": "polar-1", "debut": act_gpx.get("debut", "")[:16].replace(" 
 verifier("doublon : même sortie arrivée par Polar (même famille, 3 min près) ignorée", fichiers.doublon(act_gpx, existante))
 verifier("doublon : autre sport le même jour gardé", not fichiers.doublon(act_gpx, [{**existante[0], "sport": "velo"}]))
 
+# ---------- Sport d'une activité « Autre » d'après son nom ----------
+import garmin as _garmin  # noqa: E402
+for type_, nom, attendu in (("other", "Renfo", "renfo"), ("other", "Séance gainage", "renfo"), ("other", "Natation piscine", "natation"),
+                            ("other", "Footing", "course"), ("other", "Balade", "autre"), ("running", "Renfo", "course"),
+                            ("strength_training", "", "renfo")):
+    verifier(f"Garmin {type_} « {nom} » → {attendu}", _garmin.sport_cloach(type_, nom) == attendu)
+
 # ---------- intervals.icu ----------
 import intervals  # noqa: E402
 

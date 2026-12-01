@@ -10,6 +10,7 @@ Il utilise la bibliothèque non officielle garminconnect : Garmin ne propose pas
 d'API pour les particuliers, ça peut cesser de marcher si Garmin change son site.
 """
 
+import re
 import asyncio
 import gzip
 import json
@@ -69,10 +70,32 @@ RECORDS_GARMIN = {
 }
 
 
-def sport_cloach(type_garmin: str) -> str:
+# Activité enregistrée en « Autre » sur la montre (type other, generic…) : le nom que l'athlète lui a donné
+# (« Renfo », « Gainage », « Natation »…) dit souvent le sport. Mots entiers ou débuts de mots, dans l'ordre.
+MOTS_NOM = [
+    ("renfo", r"renfo|muscu|gainage|abdo|ppg|core|strength|pilates|yoga|circuit|crossfit|hiit|gym|fitness|ischio|squat"),
+    ("trail", r"trail"),
+    ("natation", r"natation|nage|piscine|swim"),
+    ("velo", r"v[ée]lo|cyclisme|vtt|gravel|home.?trainer|zwift|bike"),
+    ("course", r"course|footing|jogging|run|fractionn|vma"),
+    ("ski_rando", r"ski.?(de.?)?rando|skimo|peau"),
+    ("tennis", r"tennis"),
+    ("padel", r"padel|squash|badminton"),
+    ("foot", r"\bfoot"),
+    ("basket", r"basket"),
+]
+
+
+def sport_du_nom(nom: str) -> str | None:
+    t = str(nom or "").lower()
+    return next((s for s, motif in MOTS_NOM if re.search(rf"\b(?:{motif})", t)), None)
+
+
+def sport_cloach(type_garmin: str, nom: str = "") -> str:
     # Garmin renomme certains types en « …_v2 » (tennis_v2, rowing_v2…) : on compare aussi sans le suffixe
     base = type_garmin.removesuffix("_v2")
-    return next((s for s, types in SPORTS_GARMIN.items() if type_garmin in types or base in types), "autre")
+    sport = next((s for s, types in SPORTS_GARMIN.items() if type_garmin in types or base in types), "autre")
+    return sport_du_nom(nom) or sport if sport == "autre" else sport
 
 
 def puissances_max(a: dict[str, Any]) -> dict[str, int] | None:
@@ -97,7 +120,7 @@ def vers_activite(a: dict[str, Any]) -> dict[str, Any] | None:
     arrondi = lambda x, n=1: round(float(x), n) if isinstance(x, (int, float)) else None
     return {
         "id": str(a["activityId"]), "source": "garmin", "jour": debut[:10], "debut": debut[:19],
-        "sport": sport_cloach(type_garmin), "type": type_garmin, "nom": str(a.get("activityName") or "")[:200],
+        "sport": sport_cloach(type_garmin, a.get("activityName") or ""), "type": type_garmin, "nom": str(a.get("activityName") or "")[:200],
         "distance_km": arrondi((a.get("distance") or 0) / 1000, 2) if a.get("distance") else None,
         "duree_min": arrondi((a.get("duration") or 0) / 60) if a.get("duration") else None,
         "denivele_m": arrondi(a.get("elevationGain"), 0),

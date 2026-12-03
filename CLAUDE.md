@@ -9,6 +9,7 @@ Ce fichier guide Claude Code lorsqu'il travaille sur ce dépôt.
 Le coaching se passe dans le Claude de chaque utilisateur, sur son propre abonnement, via un connecteur MCP. **Ni l'app ni le serveur n'appellent l'API Claude** : ne pas en ajouter sans que ce soit demandé, car le coût retomberait sur le propriétaire.
 
 - `docs/index.html` : l'app (HTML + CSS + JavaScript sans framework, sans dépendance, sans build), publiée par GitHub Pages sur https://cloach.pstrauss.org/ (domaine `pstrauss.org` chez Cloudflare ; l'ancienne adresse https://straussette.github.io/cloach/ y redirige).
+- `docs/bienvenue.html` : la page de présentation et d'installation à partager (https://cloach.pstrauss.org/bienvenue ; captures intégrées en base64). Elle remplace l'artifact Claude, dont l'app iPhone de Claude bloquait le lien vers l'app. La mettre à jour quand une source de montre ou une étape d'installation change.
 - `docs/confidentialite.html` : la politique de confidentialité, liée depuis l'inscription et l'onglet Profil. La mettre à jour si les données conservées, les hébergeurs ou les accès changent.
 - `serveur/` : le serveur MCP (Python, SDK `mcp`, hébergé sur Render, voir `render.yaml` ; adresse https://api.cloach.pstrauss.org, connecteur `/mcp`).
   - `serveur.py` : consignes de coach (`CONSIGNES`), outils (profil, plan, journal, Garmin), prompts, routes HTTP ;

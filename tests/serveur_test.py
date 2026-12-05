@@ -389,6 +389,17 @@ with _zip.ZipFile(paquet_polar, "w") as z:  # export « Télécharger mes donné
     z.writestr("polar-user-data-export/training-session-2025-03-02-1-a.json", json.dumps(POLAR_A))
     z.writestr("polar-user-data-export/account-data-1.json", "{}")
     z.writestr("polar-user-data-export/activity-2025-03-02-1.json", "{}")
+TROUS = {**POLAR_A, "exercises": [{**POLAR_A["exercises"][0], "samples": {"samples": [
+    {"type": "ALTITUDE", "intervalMillis": 1000, "values": [0.0] * 5 + [270.0 + i * 0.05 for i in range(200)]},
+    {"type": "DISTANCE", "intervalMillis": 1000, "values": [i * 3.0 for i in range(205)]}]}}]}
+TROUS["exercises"][0]["samples"]["samples"][0]["values"][100] = 12.0  # décroché d'une seconde
+lu_trous = fichiers.lire_fichier("training-session-t.json", json.dumps(TROUS).encode())
+verifier("export Polar : altitude à 0 et pic d'une seconde écartés (D+ ≈ 10 m, pas 500)",
+         lu_trous["points"][0]["alt"] is None and lu_trous["points"][100]["alt"] is None
+         and 5 <= (fichiers.resumer({**lu_trous, "denivele_m": None})["denivele_m"] or 0) <= 15)
+FOU = {**POLAR_A, "distanceMeters": 630000.0, "exercises": [{**POLAR_A["exercises"][0], "samples": {"samples": []}, "distanceMeters": 630000.0}]}
+verifier("distance impossible pour le sport (630 km en 10 min) écartée",
+         fichiers.vers_activite(fichiers.lire_fichier("training-session-f.json", json.dumps(FOU).encode()), "f")["distance_km"] is None)
 verifier("Polar : TRIATHLON_CYCLING / _SWIMMING / _RUNNING → vélo, natation, course ; TRIATHLON reste triathlon",
          [polar.sport_cloach(x, x) for x in ("TRIATHLON_CYCLING", "triathlon_swimming", "TRIATHLON_RUNNING", "TRIATHLON", "FREE_MULTISPORT")]
          == ["velo", "natation", "course", "triathlon", "triathlon"])

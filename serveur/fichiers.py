@@ -246,6 +246,7 @@ def _points_exercice(ex: dict[str, Any], decalage: float) -> list[dict[str, Any]
                 quand, x = _date_polar(e.get("dateTime")) if isinstance(e, dict) else None, _nombre_polar(e.get("value")) if isinstance(e, dict) else None
                 if quand and x is not None:
                     point((quand - debut).total_seconds())[cle] = x
+    baro = any(p["alt"] is not None for p in par_t.values())
     for liste in _listes_gps({k: v for k, v in ex.items() if k != "samples"}) or _listes_gps(echantillons)[:1]:
         for i, wp in enumerate(liste):
             if "elapsedMillis" in wp or i == 0 and "dateTime" not in wp:
@@ -255,12 +256,32 @@ def _points_exercice(ex: dict[str, Any], decalage: float) -> list[dict[str, Any]
                 if not (quand and debut):
                     continue
                 t = (quand - debut).total_seconds()
-            p = point(t)
+            # Le tracé arrive à 1,09 s, 2,09 s… : ramené à la seconde des mesures ; son altitude GPS ne sert que sans
+            # altitude barométrique (les mélanger fait des dents de scie, donc un D+ énorme)
+            p = point(round(t))
             p["lat"], p["lon"] = _nombre_polar(wp.get("latitude")), _nombre_polar(wp.get("longitude"))
-            if p["alt"] is None:
+            if not baro:
                 p["alt"] = _nombre_polar(wp.get("altitude"))
         break
     return [par_t[t] for t in sorted(par_t)]
+
+
+def _altitudes_polar(points: list[dict[str, Any]]) -> None:
+    """Trous de l'altimètre Polar : 0 exact (avant calage, ou décroché) et pics d'une seconde de plus de 200 m,
+    qui gonfleraient le D+. Un écart qui dure (30 points) est un vrai changement de niveau : il est repris."""
+    ref, t_ref, rejetes = None, 0.0, 0
+    for p in points:
+        alt = p["alt"]
+        if alt is None:
+            continue
+        if alt == 0:
+            p["alt"] = None
+            continue
+        if ref is not None and abs(alt - ref) > 20 + 3 * (p["t"] - t_ref) and rejetes < 30:
+            p["alt"] = None
+            rejetes += 1
+            continue
+        ref, t_ref, rejetes = alt, p["t"], 0
 
 
 def lire_polar_json(contenu: bytes) -> dict[str, Any] | None:
@@ -277,9 +298,13 @@ def lire_polar_json(contenu: bytes) -> dict[str, Any] | None:
         debut_ex = _date_polar(ex.get("startTime")) or depart
         points += _points_exercice(ex, (debut_ex - depart).total_seconds())
     points.sort(key=lambda p: p["t"])
+    _altitudes_polar(points)
     _distance_gps(points)
     sports = [_sport_polar(e.get("sport")) for e in exercices]
     sport = _sport_polar(s.get("sport")) or (sports[0] if sports else "")
+    if any(m in sport for m in ("SWIM", "WATERSPORTS", "SURF", "ROWING", "PADDLING", "KAYAK")):
+        for p in points:  # sur l'eau, l'altitude GPS n'est que du bruit (des centaines de mètres de « D+ »)
+            p["alt"] = None
     if len(set(sports)) > 1 and "MULTISPORT" not in sport and "TRIATHLON" not in sport and "DUATHLON" not in sport:
         sport = f"MULTISPORT {sport}"
     def somme(cle: str) -> float | None:
@@ -292,7 +317,7 @@ def lire_polar_json(contenu: bytes) -> dict[str, Any] | None:
     duree = (_nombre_polar(s.get("durationMillis")) or 0) / 1000 or secondes(s.get("duration"))
     return {"debut": depart, "sport_brut": sport, "points": points, "duree_s": duree or None,
             "distance_m": _nombre_polar(s.get("distanceMeters")) or _nombre_polar(s.get("distance")) or somme("distanceMeters") or somme("distance"),
-            "denivele_m": _nombre_polar(s.get("ascent")) or somme("ascent"),
+            "denivele_m": _nombre_polar(s.get("ascent")) or _nombre_polar(s.get("ascentMeters")) or somme("ascent") or somme("ascentMeters"),
             "fc_moy": _nombre_polar(s.get("hrAvg")) or _nombre_polar(s.get("averageHeartRate")) or _nombre_polar(fc.get("avg")),
             "fc_max": _nombre_polar(s.get("hrMax")) or _nombre_polar(s.get("maximumHeartRate")) or _nombre_polar(fc.get("max")),
             "puissance_moy": None, "puissance_norm": None,
@@ -378,6 +403,9 @@ def resumer(lu: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+VITESSE_MAX_KMH = {"course": 30, "trail": 30, "natation": 10, "velo": 80, "ski_rando": 60}
+
+
 def vers_activite(lu: dict[str, Any], nom_fichier: str) -> dict[str, Any]:
     r = resumer(lu)
     sport = sport_cloach(lu.get("sport_brut"), lu.get("sport_brut"))
@@ -385,6 +413,8 @@ def vers_activite(lu: dict[str, Any], nom_fichier: str) -> dict[str, Any]:
         brut = str(lu.get("sport_brut") or "").lower()
         sport = "course" if "run" in brut else "velo" if any(m in brut for m in ("ride", "bik", "cycl")) else "autre"
     debut = lu["debut"]
+    if r["distance_m"] and r["duree_s"] and r["distance_m"] / r["duree_s"] * 3.6 > VITESSE_MAX_KMH.get(sport, 150):
+        r["distance_m"] = None  # distance impossible pour le sport (GPS fou : 630 km en 26 min)
     empreinte = hashlib.sha1(f"{debut.isoformat()}|{sport}|{round(r['duree_s'] or 0)}".encode()).hexdigest()[:16]
     arrondi = lambda x, n=1: round(float(x), n) if isinstance(x, (int, float)) else None
     titre = lu.get("titre") or nom_fichier.rsplit("/", 1)[-1].split(".")[0].replace("_", " ")[:120]

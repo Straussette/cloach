@@ -206,6 +206,14 @@ class Supabase:
     def ecrire_jetons_polar(self, uid: str, jetons: str) -> None:
         self._ecrire_jetons("polar_comptes", uid, jetons)
 
+    def noter_import_polar(self, uid: str, bilan: dict) -> None:
+        """Garde le bilan du dernier import Polar (diagnostic) ; un échec ne bloque pas l'import."""
+        try:
+            requests.patch(f"{self.url}/rest/v1/polar_comptes", headers=self.entetes, timeout=10,
+                           params={"user_id": f"eq.{uid}"}, json={"dernier_import": bilan})
+        except requests.RequestException:
+            pass
+
     def supprimer_jetons_polar(self, uid: str) -> None:
         r = requests.delete(f"{self.url}/rest/v1/polar_comptes", headers=self.entetes, timeout=10,
                             params={"user_id": f"eq.{uid}"})

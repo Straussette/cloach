@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icones/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icones/icone-192.png">
 <link rel="manifest" href="manifest.json">
-<meta name="app-version" content="2026-12-05.1">
+<meta name="app-version" content="2026-12-05.2">
 <title>Cloach</title>
 <style>
   /* ---------- Couleurs (clair / sombre) ---------- */
@@ -2343,7 +2343,11 @@ async function recupererPolar(zone) {
     await modifier(() => { etat.polar = { ...etat.polar, dernierImport: jourISO() }; });
     await chargerActivites();
     // La carte a pu être redessinée entre-temps : on reprend sa zone de statut
-    statut($('#statutPolar') || zone, `✓ ${r.nombre} sortie${r.nombre > 1 ? 's' : ''} récupérée${r.nombre > 1 ? 's' : ''}.`);
+    // Rien de gardé : dire ce que Polar a répondu (aucune séance envoyée, ou séances hors des 30 jours)
+    const b = r.bilan || {};
+    const detail = r.nombre ? '' : !b.recues ? ' Polar n\'a envoyé aucune séance : vérifie dans Polar Flow (application ou flow.polar.com) que tes séances y sont bien, puis réessaie.'
+      : ` Polar a envoyé ${b.recues} séance${b.recues > 1 ? 's' : ''}, ${b.hors_periode ? 'toutes plus anciennes que 30 jours' : 'illisibles'}.`;
+    statut($('#statutPolar') || zone, `✓ ${r.nombre} sortie${r.nombre > 1 ? 's' : ''} récupérée${r.nombre > 1 ? 's' : ''}.${detail}`);
   } catch (err) { statut($('#statutPolar') || zone, 'Polar ne répond pas : ' + err.message, true); }
 }
 

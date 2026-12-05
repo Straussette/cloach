@@ -24,7 +24,7 @@ import json
 import os
 import re
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlencode
 
@@ -146,21 +146,69 @@ class Polars:
     def _entetes(jeton: str) -> dict[str, str]:
         return {"Authorization": f"Bearer {jeton}", "Accept": "application/json"}
 
-    def importer(self, uid: str, debut: date, fin: date) -> int:
-        """Copie dans la table activites les sorties Polar entre deux dates incluses (30 derniers jours au plus)."""
-        r = requests.get(f"{API}/exercises", headers=self._entetes(self._jetons(uid)["access_token"]), timeout=30)
+    def _appel(self, methode: str, url: str, jeton: str) -> requests.Response:
+        r = requests.request(methode, url, headers=self._entetes(jeton), timeout=30)
         if r.status_code == 429:
             raise RuntimeError("Polar limite le nombre de requêtes : réessaie dans quelques minutes.")
         if r.status_code in (401, 403):
             raise RuntimeError("Polar refuse l'accès : débranche puis rebranche ton compte Polar.")
+        return r
+
+    def _par_liste(self, jeton: str, bilan: dict[str, Any]) -> list[dict[str, Any]]:
+        """GET /v3/exercises : les sorties envoyées sur Polar Flow ces 30 derniers jours (sans les consommer)."""
+        r = self._appel("GET", f"{API}/exercises", jeton)
+        bilan["liste"] = r.status_code
         if r.status_code == 204:
-            return 0
+            return []
         r.raise_for_status()
-        activites = [a for a in map(vers_activite, r.json() or [])
-                     if a and debut.isoformat() <= a["jour"] <= fin.isoformat()]
+        corps = r.json() if r.content else []
+        if isinstance(corps, dict):  # forme { "exercises": [...] } selon les versions de l'API
+            corps = corps.get("exercises") or []
+        return [e for e in corps if isinstance(e, dict)]
+
+    def _par_transaction(self, jeton: str, polar_id: str, bilan: dict[str, Any]) -> list[dict[str, Any]]:
+        """Flux « transactions » d'AccessLink : les nouvelles sorties depuis le dernier passage, puis validation
+        (elles ne reviennent plus ensuite : la liste ci-dessus et la table activites les gardent)."""
+        r = self._appel("POST", f"{API}/users/{polar_id}/exercise-transactions", jeton)
+        bilan["transaction"] = r.status_code
+        if r.status_code == 204:
+            return []
+        r.raise_for_status()
+        adresse = r.json().get("resource-uri") or ""
+        if not adresse.startswith(API):
+            return []
+        liens = (self._appel("GET", adresse, jeton).json() or {}).get("exercises") or []
+        sorties = []
+        for lien in liens:
+            if isinstance(lien, str) and lien.startswith(API):
+                s = self._appel("GET", lien, jeton)
+                if s.ok:
+                    sorties.append(s.json())
+        self._appel("PUT", adresse, jeton)  # validation de la transaction
+        return sorties
+
+    def importer(self, uid: str, debut: date, fin: date) -> dict[str, Any]:
+        """Copie dans la table activites les sorties Polar entre deux dates incluses. Lit la liste des 30 derniers
+        jours, et à défaut le flux par transactions (certains comptes n'ont rien dans la liste). Renvoie le bilan."""
+        jetons = self._jetons(uid)
+        jeton, polar_id = jetons["access_token"], str(jetons.get("polar_id") or "")
+        bilan: dict[str, Any] = {"le": datetime.now(timezone.utc).isoformat(timespec="seconds"), "polar_id": bool(polar_id)}
+        recues = self._par_liste(jeton, bilan)
+        if not recues and polar_id:
+            try:
+                recues = self._par_transaction(jeton, polar_id, bilan)
+            except (requests.RequestException, ValueError) as e:
+                bilan["erreur_transaction"] = f"{type(e).__name__}"
+        converties = [a for a in map(vers_activite, recues) if a]
+        activites = [a for a in converties if debut.isoformat() <= a["jour"] <= fin.isoformat()]
+        bilan.update(recues=len(recues), illisibles=len(recues) - len(converties),
+                     hors_periode=len(converties) - len(activites), gardees=len(activites),
+                     sports=sorted({str(e.get("detailed-sport-info") or e.get("sport") or "") for e in recues})[:10])
         if activites:
             self.base.ecrire_activites(uid, activites)
-        return len(activites)
+        self.base.noter_import_polar(uid, bilan)
+        print(f"Polar (importer) : {bilan}", flush=True)
+        return bilan
 
     def _brancher(self, uid: str, code: str) -> None:
         r = requests.post(JETON, timeout=15, auth=(self.client_id, self.client_secret),
@@ -264,7 +312,8 @@ class Polars:
                     return repondre({"erreur": "Période d'un an au plus"}, 400)
                 if fin < date.today() - timedelta(days=40):
                     return repondre({"nombre": 0})  # rien chez Polar au-delà de 30 jours : inutile d'appeler
-                return repondre({"nombre": await asyncio.to_thread(self.importer, uid, debut, fin)})
+                bilan = await asyncio.to_thread(self.importer, uid, debut, fin)
+                return repondre({"nombre": bilan["gardees"], "bilan": bilan})
         except Exception as e:
             print(f"Polar ({action}) : {type(e).__name__} : {e}", flush=True)
             message = str(e) if isinstance(e, RuntimeError) else "Polar ne répond pas pour le moment, réessaie plus tard."

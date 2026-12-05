@@ -79,7 +79,9 @@ revoke all on public.strava_comptes from anon, authenticated;
 create table if not exists public.polar_comptes (
   user_id uuid primary key references auth.users (id) on delete cascade,
   jetons  text not null,
-  maj     timestamptz not null default now()
+  maj     timestamptz not null default now(),
+  -- Bilan du dernier import (réponses de Polar, sorties reçues, gardées, écartées) : diagnostic sans données de santé
+  dernier_import jsonb
 );
 alter table public.polar_comptes enable row level security;
 revoke all on public.polar_comptes from anon, authenticated;

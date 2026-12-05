@@ -3,6 +3,7 @@ modèles des outils, et fonctions pures (garde-fous, cycle, séances types, conv
 Lancement : tests/verifier.sh (ou python tests/serveur_test.py avec les dépendances de serveur/)."""
 
 import asyncio
+import json
 import os
 import sys
 from datetime import date, timedelta
@@ -115,6 +116,7 @@ verifier("séance de renfo convertie", bool(muscu))
 # ---------- Bibliothèque garminconnect : les méthodes appelées par le serveur existent toujours ----------
 # (vérifie d'office les PR de Dependabot qui changent sa version)
 import glob  # noqa: E402
+import json
 import re  # noqa: E402
 
 import garminconnect  # noqa: E402
@@ -148,6 +150,53 @@ verifier("Polar : sortie convertie", sortie and sortie["id"] == "polar-abc" and 
 verifier("Polar : sortie sans date ignorée", polar.vers_activite({"id": "x"}) is None)
 verifier("Polar : colonnes identiques à Strava", sortie and set(sortie) == set(__import__("strava").vers_activite(
     {"id": 1, "start_date_local": "2026-11-20T07:15:00Z", "sport_type": "Run"})))
+# Import Polar : liste vide → flux par transactions (réponses simulées dans la forme d'AccessLink), bilan gardé
+class _ReponsePolar:
+    def __init__(self, statut, corps=None):
+        self.status_code, self._corps = statut, corps
+        self.ok = statut < 400
+        self.content = b"" if corps is None else b"x"
+    def json(self):
+        return self._corps
+    def raise_for_status(self):
+        if not self.ok:
+            raise polar.requests.HTTPError(str(self.status_code))
+class _BasePolar:
+    ecrites, bilan = [], None
+    def lire_jetons_polar(self, uid):
+        return json.dumps({"access_token": "t", "polar_id": "42", "nom": "S"})
+    def ecrire_activites(self, uid, lignes):
+        self.ecrites = lignes
+    def noter_import_polar(self, uid, bilan):
+        self.bilan = bilan
+_T = polar.API + "/users/42/exercise-transactions/7"
+_appels = []
+def _faux_request(methode, url, **_):
+    _appels.append((methode, url))
+    if url == polar.API + "/exercises":
+        return _ReponsePolar(200, [])
+    if methode == "POST":
+        return _ReponsePolar(201, {"transaction-id": 7, "resource-uri": _T})
+    if methode == "GET" and url == _T:
+        return _ReponsePolar(200, {"exercises": [_T + "/exercises/1", _T + "/exercises/2"]})
+    if methode == "GET":
+        n = url[-1]
+        return _ReponsePolar(200, {"id": n, "start-time": "2026-11-30T18:00:00" if n == "1" else "2026-09-01T08:00:00",
+                                   "duration": "PT45M", "sport": "OTHER", "detailed-sport-info": "POOL_SWIMMING"})
+    return _ReponsePolar(200, None)
+_vrai_request, polar.requests.request = polar.requests.request, _faux_request
+try:
+    _base = _BasePolar()
+    _p = polar.Polars.__new__(polar.Polars)
+    _p.base = _base
+    from datetime import date as _date
+    _bilan = _p.importer("u", _date(2026, 11, 5), _date(2026, 12, 5))
+finally:
+    polar.requests.request = _vrai_request
+verifier("Polar : liste vide → transactions lues et validées", ("PUT", _T) in _appels and _bilan["transaction"] == 201)
+verifier("Polar : bilan (reçues, gardées, hors période)", _bilan["recues"] == 2 and _bilan["gardees"] == 1
+         and _bilan["hors_periode"] == 1 and _base.bilan is _bilan)
+verifier("Polar : natation importée", [a["sport"] for a in _base.ecrites] == ["natation"])
 verifier("Polar : routes /polar/* déclarées", any("/polar/" in getattr(r, "path", "") for r in serveur.mcp._custom_starlette_routes)
          if hasattr(serveur.mcp, "_custom_starlette_routes") else True)
 

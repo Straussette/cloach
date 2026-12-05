@@ -19,10 +19,17 @@ import hashlib
 import io
 import json
 import math
+import os
+import re
+import tempfile
+import threading
+import time
 import zipfile
 from datetime import datetime, timedelta, timezone
-from typing import Any, Iterator
+from typing import Any, Callable, Iterable, Iterator
 from xml.etree import ElementTree
+
+import requests
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -346,6 +353,13 @@ def lire_fichier(nom: str, contenu: bytes) -> dict[str, Any] | None:
     return None
 
 
+def est_sortie(membre: str) -> bool:
+    """Fichier de sortie dans une archive : FIT, GPX, TCX (éventuellement .gz) ou séance JSON de l'export Polar."""
+    bas = membre.lower()
+    polar = "training-session" in bas.rsplit("/", 1)[-1] and bas.endswith(".json")
+    return (polar or bas.endswith((".fit", ".gpx", ".tcx", ".fit.gz", ".gpx.gz", ".tcx.gz"))) and not membre.startswith("__MACOSX")
+
+
 def fichiers_du_paquet(nom: str, contenu: bytes) -> Iterator[tuple[str, bytes]]:
     """Fichiers de sorties d'un envoi : le fichier lui-même, ou ceux d'une archive zip (export Strava ou Polar compris),
     lus un à un."""
@@ -355,13 +369,23 @@ def fichiers_du_paquet(nom: str, contenu: bytes) -> Iterator[tuple[str, bytes]]:
     with zipfile.ZipFile(io.BytesIO(contenu)) as archive:
         pris = 0
         for membre in archive.namelist():
-            bas = membre.lower()
-            polar = "training-session" in bas.rsplit("/", 1)[-1] and bas.endswith(".json")
-            if (polar or bas.endswith((".fit", ".gpx", ".tcx", ".fit.gz", ".gpx.gz", ".tcx.gz"))) and not membre.startswith("__MACOSX"):
+            if est_sortie(membre):
                 yield membre, archive.read(membre)
                 pris += 1
                 if pris >= SORTIES_MAX:
                     return
+
+
+def lien_telechargement(lien: str) -> str:
+    """Adresse de téléchargement direct : un lien de partage Google Drive devient celui de drive.usercontent
+    (confirm=t passe l'avertissement des gros fichiers), toute autre adresse https reste telle quelle."""
+    lien = lien.strip()
+    m = re.search(r"drive\.google\.com/(?:file/d/|open\?id=|uc\?(?:.*&)?id=)([\w-]{20,})", lien)
+    if m:
+        return f"https://drive.usercontent.google.com/download?id={m.group(1)}&export=download&confirm=t"
+    if not lien.startswith("https://"):
+        raise ValueError("Adresse https attendue")
+    return lien
 
 
 # ---------- Sortie lue → ligne d'activité et profil détaillé ----------
@@ -465,12 +489,18 @@ class Fichiers:
     def __init__(self, base: Supabase, origines: set[str]) -> None:
         self.base = base
         self.origines = origines
+        self._verrou = threading.Lock()
+        self._archives: dict[str, dict[str, Any]] = {}
+        self._dernier_reveil = 0.0
 
-    def importer(self, uid: str, nom: str, contenu: bytes) -> dict[str, int]:
+    def importer(self, uid: str, nom: str, contenu: bytes) -> dict[str, Any]:
+        return self.importer_sorties(uid, fichiers_du_paquet(nom, contenu))
+
+    def importer_sorties(self, uid: str, sorties: Iterable[tuple[str, bytes]]) -> dict[str, Any]:
         # Une sortie à la fois : seuls la ligne d'activité et le profil compressé restent en mémoire (Render en a peu)
         activites = []
         illisibles = 0
-        for nom_f, brut in fichiers_du_paquet(nom, contenu):
+        for nom_f, brut in sorties:
             lu = lire_fichier(nom_f, brut)
             del brut
             if not lu:
@@ -481,7 +511,7 @@ class Fichiers:
             del lu
             activites.append((a, gzip.compress(json.dumps(details, separators=(",", ":")).encode()) if details else None))
         if not activites:
-            return {"importees": 0, "doublons": 0, "illisibles": illisibles}
+            return {"importees": 0, "doublons": 0, "illisibles": illisibles, "profils": []}
         jours = sorted(a["jour"] for a, _ in activites)
         avant = (datetime.fromisoformat(jours[0]) - timedelta(days=1)).date().isoformat()
         apres = (datetime.fromisoformat(jours[-1]) + timedelta(days=1)).date().isoformat()
@@ -492,13 +522,109 @@ class Fichiers:
         profils = nouvelles + [(a, serie) for a, serie in activites if a["id"] in memes]
         if nouvelles:
             self.base.ecrire_activites(uid, [a for a, _ in nouvelles])
+        ecrits = []
         for a, serie in profils:
             if serie:
                 try:
                     self.base.ecrire_serie(uid, a["id"], serie)
+                    ecrits.append((a["id"], a["sport"]))
                 except Exception as e:
                     print(f"Profil de {a['id']} : {type(e).__name__} : {e}", flush=True)
-        return {"importees": len(nouvelles), "doublons": len(activites) - len(nouvelles), "illisibles": illisibles}
+        return {"importees": len(nouvelles), "doublons": len(activites) - len(nouvelles), "illisibles": illisibles,
+                "profils": ecrits}
+
+    # ---------- Archive en ligne importée pour un compte (administrateurs, tâche de fond) ----------
+
+    PAR_LOT = 40                      # sorties lues avant chaque écriture
+    ARCHIVE_MAX = 2 * 1024 ** 3       # 2 Go
+
+    def archive(self, uid: str) -> dict[str, Any]:
+        with self._verrou:
+            return dict(self._archives.get(uid) or {"en_cours": False})
+
+    def lancer_archive(self, uid: str, lien: str, analyser: Callable[[str, str, str | None], Any] | None = None,
+                       zones: Callable[[str], Any] | None = None) -> dict[str, Any]:
+        """Télécharge une archive (lien Drive ou https) sur le disque du serveur et l'importe dans le compte, par
+        lots, puis analyse au passage chaque sortie de course, de trail et de vélo (analyser) et recalcule les zones."""
+        url = lien_telechargement(lien)
+        with self._verrou:
+            if any(e.get("en_cours") for e in self._archives.values()):
+                return {"en_cours": False, "erreur": "Un import d'archive tourne déjà sur le serveur : réessaie plus tard."}
+            self._archives[uid] = {"en_cours": True, "message": "Téléchargement…", "debut": time.time(), "lues": 0,
+                                   "total": None, "importees": 0, "doublons": 0, "illisibles": 0, "profils": 0,
+                                   "analysees": 0}
+        threading.Thread(target=self._travailler_archive, args=(uid, url, analyser, zones), daemon=True).start()
+        return self.archive(uid)
+
+    def _maj_archive(self, uid: str, **champs: Any) -> None:
+        with self._verrou:
+            etat = self._archives.setdefault(uid, {})
+            for cle, valeur in champs.items():
+                etat[cle] = etat.get(cle, 0) + valeur if cle in ("lues", "importees", "doublons", "illisibles", "profils", "analysees") else valeur
+
+    def _reveil(self) -> None:
+        """Render endort le service sans requête entrante pendant 15 min : on se réveille soi-même."""
+        adresse = (os.environ.get("URL_PUBLIQUE") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
+        if adresse and time.time() - self._dernier_reveil > 300:
+            self._dernier_reveil = time.time()
+            try:
+                requests.get(f"{adresse}/sante", timeout=10)
+            except requests.RequestException:
+                pass
+
+    def _travailler_archive(self, uid: str, url: str, analyser: Callable[[str, str, str | None], Any] | None,
+                            zones: Callable[[str], Any] | None) -> None:
+        chemin = None
+        self._dernier_reveil = time.time()
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as f:
+                chemin = f.name
+                with requests.get(url, stream=True, timeout=60) as r:
+                    r.raise_for_status()
+                    taille = 0
+                    for morceau in r.iter_content(1024 * 1024):
+                        taille += len(morceau)
+                        if taille > self.ARCHIVE_MAX:
+                            raise ValueError("archive de plus de 2 Go")
+                        f.write(morceau)
+            if not zipfile.is_zipfile(chemin):
+                raise ValueError("le lien ne donne pas une archive zip (partage restreint ?)")
+            a_analyser: list[tuple[str, str]] = []
+            with zipfile.ZipFile(chemin) as archive:
+                membres = [m for m in archive.namelist() if est_sortie(m)]
+                self._maj_archive(uid, total=len(membres), message="Import des sorties…")
+                for i in range(0, len(membres), self.PAR_LOT):
+                    self._reveil()
+                    lot = membres[i:i + self.PAR_LOT]
+                    r = self.importer_sorties(uid, ((m, archive.read(m)) for m in lot))
+                    a_analyser += [p for p in r["profils"] if p[1] in ("course", "trail", "velo")]
+                    self._maj_archive(uid, lues=len(lot), importees=r["importees"], doublons=r["doublons"],
+                                      illisibles=r["illisibles"], profils=len(r["profils"]))
+            os.unlink(chemin)
+            chemin = None
+            if analyser:
+                self._maj_archive(uid, message="Analyse par terrain…", a_analyser=len(a_analyser))
+                for id_activite, sport in a_analyser:
+                    self._reveil()
+                    try:
+                        analyser(uid, id_activite, "velo" if sport == "velo" else None)
+                        self._maj_archive(uid, analysees=1)
+                    except Exception as e:
+                        print(f"Analyse de {id_activite} : {type(e).__name__} : {e}", flush=True)
+            if zones:
+                self._maj_archive(uid, message="Calcul des zones…")
+                zones(uid)
+            self._maj_archive(uid, message="Terminé")
+        except Exception as e:
+            print(f"Import d'archive : {type(e).__name__} : {e}", flush=True)
+            self._maj_archive(uid, message=f"Arrêté sur une erreur : {e}")
+        finally:
+            if chemin:
+                try:
+                    os.unlink(chemin)
+                except OSError:
+                    pass
+            self._maj_archive(uid, en_cours=False, fin=time.time())
 
     async def route(self, request: Request) -> Response:
         origine = request.headers.get("origin", "")
@@ -522,6 +648,7 @@ class Fichiers:
             return JSONResponse({"erreur": "Fichier vide ou trop gros (40 Mo au plus)"}, 400, headers=cors)
         try:
             resultat = await asyncio.to_thread(self.importer, uid, str(corps.get("nom") or "sortie.fit"), contenu)
+            resultat.pop("profils", None)
         except zipfile.BadZipFile:
             return JSONResponse({"erreur": "Archive zip illisible"}, 400, headers=cors)
         except Exception as e:

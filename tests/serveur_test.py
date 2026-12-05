@@ -42,7 +42,7 @@ def seance(jour: date, duree: int, intensite: str, sport: str = "course") -> dic
 outils = {t.name: t for t in asyncio.run(serveur.mcp.list_tools())}
 for nom in ("contexte_du_jour", "enregistrer_plan", "avis_seance", "avis_du_jour", "calendrier", "ajouter_evenement",
             "supprimer_evenement", "enregistrer_cycle", "noter_memoire", "methode", "seances_types", "courbe_activite",
-            "structurer_seance", "envoyer_seance_garmin", "mes_zones"):
+            "structurer_seance", "envoyer_seance_garmin", "mes_zones", "importer_archive"):
     verifier(f"outil {nom} présent", nom in outils)
 verifier("toutes les descriptions d'outils sont remplies", all(t.description for t in outils.values()))
 verifier("consignes du coach non vides", len(serveur.CONSIGNES) > 1000)
@@ -405,6 +405,17 @@ verifier("Polar : TRIATHLON_CYCLING / _SWIMMING / _RUNNING → vélo, natation, 
          == ["velo", "natation", "course", "triathlon", "triathlon"])
 verifier("export Polar en zip : seules les séances sont prises",
          [n for n, _ in fichiers.fichiers_du_paquet("export.zip", paquet_polar.getvalue())] == ["polar-user-data-export/training-session-2025-03-02-1-a.json"])
+verifier("lien de partage Drive → téléchargement direct",
+         fichiers.lien_telechargement("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz012345/view?usp=drive_web")
+         == "https://drive.usercontent.google.com/download?id=1AbCdEfGhIjKlMnOpQrStUvWxYz012345&export=download&confirm=t")
+try:
+    fichiers.lien_telechargement("http://exemple.org/a.zip")
+    verifier("adresse non https refusée", False)
+except ValueError:
+    verifier("adresse non https refusée", True)
+verifier("sorties d'une archive : séances Polar, FIT, GPX ; pas le reste",
+         [fichiers.est_sortie(m) for m in ("x/training-session-1.json", "a/1.fit.gz", "b.gpx", "account-data.json", "__MACOSX/1.fit")]
+         == [True, True, True, False, False])
 verifier("JSON qui n'est pas une séance Polar : ignoré sans erreur",
          fichiers.lire_fichier("training-session-x.json", b"{}") is None and fichiers.lire_fichier("training-session-y.json", b"pas du json") is None)
 verifier("fichier illisible : ignoré sans erreur", fichiers.lire_fichier("x.fit", b"pas un fit") is None and fichiers.lire_fichier("x.gpx", b"<rien") is None)

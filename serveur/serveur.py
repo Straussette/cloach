@@ -1131,6 +1131,29 @@ async def analyser_historique(ordre: Literal["etat", "lancer", "arreter"] = "eta
 
 
 @mcp.tool()
+async def importer_archive(pour: str, lien: str | None = None) -> dict[str, Any]:
+    """Importe dans le compte d'un utilisateur l'archive de ses sorties qu'il a confiée (export Polar
+    « Télécharger mes données », export Strava, zip de fichiers FIT, GPX ou TCX), depuis un lien de partage
+    Google Drive ou une adresse https : le serveur la télécharge, crée les sorties manquantes, garde le profil
+    détaillé de chacune (même déjà importée), analyse par terrain la course, le trail et le vélo, puis recalcule
+    les zones. Tâche de fond : sans lien, donne l'avancement. Réservé aux administrateurs de Cloach, avec
+    l'accord de l'utilisateur (pour : son e-mail)."""
+    uid = _uid()
+    if not await anyio.to_thread.run_sync(base.est_admin, uid):
+        raise ToolError("Réservé aux administrateurs de Cloach : l'utilisateur importe ses fichiers dans l'app (Profil).")
+    cible = await anyio.to_thread.run_sync(base.uid_par_email, pour)
+    if not cible:
+        raise ToolError(f"Aucun compte Cloach pour {pour}.")
+    if not lien:
+        return fichiers.archive(cible)
+    print(f"Administrateur {uid} : import d'archive pour {cible}", flush=True)
+    try:
+        return fichiers.lancer_archive(cible, lien, garmins.vap, garmins.calculer_zones)
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+
+
+@mcp.tool()
 async def mes_zones(recalculer: bool = False, sport: Literal["course", "velo"] | None = None,
                     fc_max: int | None = Field(default=None, ge=120, le=230),
                     fc_seuil1: int | None = Field(default=None, ge=80, le=220),

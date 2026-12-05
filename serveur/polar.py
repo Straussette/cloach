@@ -76,9 +76,31 @@ def secondes(duree: str | None) -> float | None:
     return j * 86400 + h * 3600 + mi * 60 + s
 
 
+def charge_polar(e: dict[str, Any]) -> float | None:
+    """« Training load » de Polar : un nombre (training-load), ou training-load-pro, objet dont on prend la charge
+    cardio (cardio-load), sinon la première valeur numérique."""
+    if isinstance(e.get("training-load"), (int, float)):
+        return float(e["training-load"])
+    pro = e.get("training-load-pro")
+    if isinstance(pro, (int, float)):
+        return float(pro)
+    if isinstance(pro, dict):
+        pro = {str(k).replace("_", "-").lower(): v for k, v in pro.items()}
+        for cle in ("cardio-load", "cardioload", "cardio"):
+            if isinstance(pro.get(cle), (int, float)):
+                return float(pro[cle])
+        for v in pro.values():
+            if isinstance(v, (int, float)):
+                return float(v)
+    return None
+
+
 def vers_activite(e: dict[str, Any]) -> dict[str, Any] | None:
-    """Sortie Polar (GET /v3/exercises) → ligne de la table activites. start-time est en heure locale."""
-    debut = str(e.get("start-time") or e.get("start_time") or e.get("startTime") or "")
+    """Sortie Polar (GET /v3/exercises) → ligne de la table activites. start-time est en heure locale.
+    Selon l'appel, Polar écrit ses champs avec des tirets (start-time) ou des soulignés (start_time) : on ramène tout
+    aux tirets."""
+    e = {str(k).replace("_", "-"): v for k, v in e.items()}
+    debut = str(e.get("start-time") or e.get("startTime") or "")
     if not (e.get("id") or e.get("exercise-id")) or len(debut) < 10:
         return None
     arrondi = lambda x, n=1: round(float(x), n) if isinstance(x, (int, float)) else None
@@ -94,7 +116,7 @@ def vers_activite(e: dict[str, Any]) -> dict[str, Any] | None:
         "denivele_m": None,  # absent du résumé de Polar
         "fc_moy": arrondi(fc.get("average"), 0), "fc_max": arrondi(fc.get("maximum"), 0),
         # « Training load » de Polar, à la place de la charge Garmin (même ordre de grandeur, calcul différent)
-        "charge": arrondi(e.get("training-load")),
+        "charge": arrondi(charge_polar(e)),
         "te_aerobie": None, "te_anaerobie": None, "puissance_moy": None, "puissance_norm": None,
         "calories": arrondi(e.get("calories"), 0),
     }
@@ -211,6 +233,10 @@ class Polars:
             completes.append(e)
         if recues:  # noms des champs reçus (sans leurs valeurs), pour comprendre une séance illisible
             bilan["champs"] = sorted({k for e in recues for k in e})[:40]
+            pro = next((e.get("training_load_pro") or e.get("training-load-pro") for e in recues
+                        if isinstance(e.get("training_load_pro") or e.get("training-load-pro"), dict)), None)
+            if pro:
+                bilan["champs_charge"] = sorted(pro)[:20]
         recues = completes
         converties = [a for a in map(vers_activite, recues) if a]
         activites = [a for a in converties if debut.isoformat() <= a["jour"] <= fin.isoformat()]

@@ -147,6 +147,11 @@ sortie = polar.vers_activite({"id": "abc", "start-time": "2026-11-20T07:15:00", 
 verifier("Polar : sortie convertie", sortie and sortie["id"] == "polar-abc" and sortie["source"] == "polar"
          and sortie["jour"] == "2026-11-20" and sortie["sport"] == "trail" and sortie["distance_km"] == 12.35
          and sortie["duree_min"] == 65.0 and sortie["fc_moy"] == 142 and sortie["charge"] == 96.4)
+_souligne = polar.vers_activite({"id": 7, "start_time": "2026-12-01T18:00:00", "duration": "PT1H", "distance": 11270,
+                                 "sport": "RUNNING", "detailed_sport_info": "TRAIL_RUNNING",
+                                 "heart_rate": {"average": 150, "maximum": 175}, "training_load_pro": {"cardio_load": 88.2}})
+verifier("Polar : champs à soulignés lus (sport détaillé, FC, charge cardio)", _souligne and _souligne["sport"] == "trail"
+         and _souligne["fc_moy"] == 150 and _souligne["charge"] == 88.2 and _souligne["jour"] == "2026-12-01")
 verifier("Polar : sortie sans date ignorée", polar.vers_activite({"id": "x"}) is None)
 verifier("Polar : colonnes identiques à Strava", sortie and set(sortie) == set(__import__("strava").vers_activite(
     {"id": 1, "start_date_local": "2026-11-20T07:15:00Z", "sport_type": "Run"})))

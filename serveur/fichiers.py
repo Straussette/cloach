@@ -21,7 +21,7 @@ import json
 import math
 import zipfile
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Iterator
 from xml.etree import ElementTree
 
 from starlette.requests import Request
@@ -321,20 +321,22 @@ def lire_fichier(nom: str, contenu: bytes) -> dict[str, Any] | None:
     return None
 
 
-def fichiers_du_paquet(nom: str, contenu: bytes) -> list[tuple[str, bytes]]:
-    """Fichiers de sorties d'un envoi : le fichier lui-même, ou ceux d'une archive zip (export Strava compris)."""
-    if contenu[:2] == b"PK":
-        sortie = []
-        with zipfile.ZipFile(io.BytesIO(contenu)) as archive:
-            for membre in archive.namelist():
-                bas = membre.lower()
-                polar = "training-session" in bas.rsplit("/", 1)[-1] and bas.endswith(".json")
-                if (polar or bas.endswith((".fit", ".gpx", ".tcx", ".fit.gz", ".gpx.gz", ".tcx.gz"))) and not membre.startswith("__MACOSX"):
-                    sortie.append((membre, archive.read(membre)))
-                if len(sortie) >= SORTIES_MAX:
-                    break
-        return sortie
-    return [(nom, contenu)]
+def fichiers_du_paquet(nom: str, contenu: bytes) -> Iterator[tuple[str, bytes]]:
+    """Fichiers de sorties d'un envoi : le fichier lui-même, ou ceux d'une archive zip (export Strava ou Polar compris),
+    lus un à un."""
+    if contenu[:2] != b"PK":
+        yield nom, contenu
+        return
+    with zipfile.ZipFile(io.BytesIO(contenu)) as archive:
+        pris = 0
+        for membre in archive.namelist():
+            bas = membre.lower()
+            polar = "training-session" in bas.rsplit("/", 1)[-1] and bas.endswith(".json")
+            if (polar or bas.endswith((".fit", ".gpx", ".tcx", ".fit.gz", ".gpx.gz", ".tcx.gz"))) and not membre.startswith("__MACOSX"):
+                yield membre, archive.read(membre)
+                pris += 1
+                if pris >= SORTIES_MAX:
+                    return
 
 
 # ---------- Sortie lue → ligne d'activité et profil détaillé ----------
@@ -435,31 +437,37 @@ class Fichiers:
         self.origines = origines
 
     def importer(self, uid: str, nom: str, contenu: bytes) -> dict[str, int]:
-        lues = []
+        # Une sortie à la fois : seuls la ligne d'activité et le profil compressé restent en mémoire (Render en a peu)
+        activites = []
         illisibles = 0
         for nom_f, brut in fichiers_du_paquet(nom, contenu):
             lu = lire_fichier(nom_f, brut)
+            del brut
             if not lu:
                 illisibles += 1
                 continue
-            lues.append((nom_f, lu))
-        if not lues:
+            a = vers_activite(lu, nom_f)
+            details = vers_details(lu, a["sport"] == "velo")
+            del lu
+            activites.append((a, gzip.compress(json.dumps(details, separators=(",", ":")).encode()) if details else None))
+        if not activites:
             return {"importees": 0, "doublons": 0, "illisibles": illisibles}
-        activites = [(vers_activite(lu, n), lu) for n, lu in lues]
         jours = sorted(a["jour"] for a, _ in activites)
         avant = (datetime.fromisoformat(jours[0]) - timedelta(days=1)).date().isoformat()
         apres = (datetime.fromisoformat(jours[-1]) + timedelta(days=1)).date().isoformat()
         existantes = self.base.lire_activites(uid, avant, apres)
-        nouvelles = [(a, lu) for a, lu in activites if not doublon(a, existantes)]
+        nouvelles = [(a, serie) for a, serie in activites if not doublon(a, existantes)]
+        # Une sortie déjà importée sous le même id (fichier réimporté) reçoit quand même son profil, s'il manquait
+        memes = {e.get("id") for e in existantes}
+        profils = nouvelles + [(a, serie) for a, serie in activites if a["id"] in memes]
         if nouvelles:
             self.base.ecrire_activites(uid, [a for a, _ in nouvelles])
-            for a, lu in nouvelles:
-                details = vers_details(lu, a["sport"] == "velo")
-                if details:
-                    try:
-                        self.base.ecrire_serie(uid, a["id"], gzip.compress(json.dumps(details, separators=(",", ":")).encode()))
-                    except Exception as e:
-                        print(f"Profil de {a['id']} : {type(e).__name__} : {e}", flush=True)
+        for a, serie in profils:
+            if serie:
+                try:
+                    self.base.ecrire_serie(uid, a["id"], serie)
+                except Exception as e:
+                    print(f"Profil de {a['id']} : {type(e).__name__} : {e}", flush=True)
         return {"importees": len(nouvelles), "doublons": len(activites) - len(nouvelles), "illisibles": illisibles}
 
     async def route(self, request: Request) -> Response:

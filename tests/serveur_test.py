@@ -389,6 +389,9 @@ with _zip.ZipFile(paquet_polar, "w") as z:  # export « Télécharger mes donné
     z.writestr("polar-user-data-export/training-session-2025-03-02-1-a.json", json.dumps(POLAR_A))
     z.writestr("polar-user-data-export/account-data-1.json", "{}")
     z.writestr("polar-user-data-export/activity-2025-03-02-1.json", "{}")
+verifier("Polar : TRIATHLON_CYCLING / _SWIMMING / _RUNNING → vélo, natation, course ; TRIATHLON reste triathlon",
+         [polar.sport_cloach(x, x) for x in ("TRIATHLON_CYCLING", "triathlon_swimming", "TRIATHLON_RUNNING", "TRIATHLON", "FREE_MULTISPORT")]
+         == ["velo", "natation", "course", "triathlon", "triathlon"])
 verifier("export Polar en zip : seules les séances sont prises",
          [n for n, _ in fichiers.fichiers_du_paquet("export.zip", paquet_polar.getvalue())] == ["polar-user-data-export/training-session-2025-03-02-1-a.json"])
 verifier("JSON qui n'est pas une séance Polar : ignoré sans erreur",

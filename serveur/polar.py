@@ -92,7 +92,8 @@ SPORTS_PAR_ID = {
 
 def sport_cloach(sport: str | None, detail: str | None) -> str:
     for texte in (detail, sport):
-        t = str(texte or "").upper()
+        # Profils Polar « TRIATHLON_CYCLING », « TRIATHLON_SWIMMING »… : une seule discipline, faite par un triathlète
+        t = re.sub(r"^(TRIATHLON|DUATHLON|MULTISPORT)_(?=[A-Z])", "", str(texte or "").upper())
         if not t:
             continue
         for nom, mots in MOTS_SPORTS:

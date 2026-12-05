@@ -78,15 +78,15 @@ def secondes(duree: str | None) -> float | None:
 
 def vers_activite(e: dict[str, Any]) -> dict[str, Any] | None:
     """Sortie Polar (GET /v3/exercises) → ligne de la table activites. start-time est en heure locale."""
-    debut = str(e.get("start-time") or "")
-    if not e.get("id") or len(debut) < 10:
+    debut = str(e.get("start-time") or e.get("start_time") or e.get("startTime") or "")
+    if not (e.get("id") or e.get("exercise-id")) or len(debut) < 10:
         return None
     arrondi = lambda x, n=1: round(float(x), n) if isinstance(x, (int, float)) else None
     fc = e.get("heart-rate") or {}
     duree = secondes(e.get("duration"))
     detail = e.get("detailed-sport-info") or e.get("sport") or ""
     return {
-        "id": f"polar-{e['id']}", "source": "polar", "jour": debut[:10], "debut": debut[:19].replace("T", " "),
+        "id": f"polar-{e.get('id') or e.get('exercise-id')}", "source": "polar", "jour": debut[:10], "debut": debut[:19].replace("T", " "),
         "sport": sport_cloach(e.get("sport"), e.get("detailed-sport-info")),
         "type": str(detail).lower(), "nom": str(detail).replace("_", " ").capitalize()[:200],
         "distance_km": arrondi(e["distance"] / 1000, 2) if isinstance(e.get("distance"), (int, float)) and e["distance"] > 0 else None,
@@ -199,6 +199,19 @@ class Polars:
                 recues = self._par_transaction(jeton, polar_id, bilan)
             except (requests.RequestException, ValueError) as e:
                 bilan["erreur_transaction"] = f"{type(e).__name__}"
+        # Une séance que le résumé ne permet pas de lire (id ou heure de début absents) est relue en entier
+        completes = []
+        for e in recues:
+            ident = e.get("id") or e.get("exercise-id")
+            if not vers_activite(e) and ident and bilan.get("liste") == 200:
+                d = self._appel("GET", f"{API}/exercises/{ident}", jeton)
+                bilan["detail"] = d.status_code
+                if d.ok and d.content:
+                    e = {**e, **d.json()}
+            completes.append(e)
+        if recues:  # noms des champs reçus (sans leurs valeurs), pour comprendre une séance illisible
+            bilan["champs"] = sorted({k for e in recues for k in e})[:40]
+        recues = completes
         converties = [a for a in map(vers_activite, recues) if a]
         activites = [a for a in converties if debut.isoformat() <= a["jour"] <= fin.isoformat()]
         bilan.update(recues=len(recues), illisibles=len(recues) - len(converties),

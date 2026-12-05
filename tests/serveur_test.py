@@ -354,6 +354,45 @@ with _zip.ZipFile(paquet, "w") as z:  # comme l'archive Strava : activities/*.fi
     z.writestr("activities.csv", "id,nom")
 verifier("archive zip : sorties .fit.gz et .gpx trouvées, le reste ignoré",
          [n for n, _ in fichiers.fichiers_du_paquet("export.zip", paquet.getvalue())] == ["activities/1.fit.gz", "activities/2.gpx"])
+# Export complet du compte Polar : séances training-session-….json, forme récente et exportVersion 2.x
+POLAR_A = {"identifier": {"id": "1"}, "startTime": "2025-03-02T09:00:00.000", "durationMillis": 600000,
+           "distanceMeters": 2000.0, "hrAvg": 140, "hrMax": 160, "calories": 150, "trainingLoad": 42.5, "sport": {"id": "27"},
+           "exercises": [{"startTime": "2025-03-02T09:00:00.000", "durationMillis": 600000, "distanceMeters": 2000.0,
+                          "sport": {"id": "27"},
+                          "samples": {"samples": [
+                              {"type": "HEART_RATE", "intervalMillis": 1000, "values": [130 + i % 20 for i in range(600)]},
+                              {"type": "DISTANCE", "intervalMillis": 1000, "values": [i * 3.33 for i in range(600)]},
+                              {"type": "ALTITUDE", "intervalMillis": 1000, "values": ["NaN"] + [100 + i * 0.1 for i in range(1, 600)]}]},
+                          "routes": {"route": {"wayPoints": [{"latitude": 45.9, "longitude": 6.8, "elapsedMillis": i * 1000}
+                                                             for i in range(0, 600, 10)]}}}]}
+lu_pa = fichiers.lire_fichier("polar/training-session-2025-03-02T09:00:00-1-a.json", json.dumps(POLAR_A).encode())
+act_pa = fichiers.vers_activite(lu_pa, "training-session-2025-03-02T09:00:00-1-a.json") if lu_pa else {}
+verifier("export Polar (forme récente) : trail, 2 km, 10 min, FC, charge, D+ des altitudes",
+         act_pa.get("sport") == "trail" and act_pa.get("distance_km") == 2.0 and act_pa.get("duree_min") == 10.0
+         and act_pa.get("fc_moy") == 140 and act_pa.get("charge") == 42.5 and (act_pa.get("denivele_m") or 0) > 50
+         and act_pa.get("debut") == "2025-03-02 09:00:00" and act_pa.get("nom") == "Séance Polar")
+verifier("export Polar : « NaN » ignoré, GPS rattaché, profil gardé pour l'analyse par terrain",
+         lu_pa["points"][0]["alt"] is None and lu_pa["points"][10]["lat"] == 45.9
+         and fichiers.vers_details(lu_pa, False) is not None)
+POLAR_B = {"exportVersion": "2.6", "startTime": "2025-03-03T18:00:00.000", "stopTime": "2025-03-03T19:00:00.000",
+           "duration": "PT3600S", "averageHeartRate": 120, "maximumHeartRate": 150, "kiloCalories": 500,
+           "exercises": [{"startTime": "2025-03-03T18:00:00.000", "sport": "ROAD_BIKING", "distance": 30000, "ascent": 250,
+                          "samples": {"heartRate": [{"dateTime": f"2025-03-03T18:{m:02d}:00.000", "value": 110 + m} for m in range(60)],
+                                      "distance": [{"dateTime": f"2025-03-03T18:{m:02d}:00.000", "value": m * 500} for m in range(60)]}}]}
+lu_pb = fichiers.lire_fichier("training-session-2025-03-03T18:00:00-2-b.json", json.dumps(POLAR_B).encode())
+act_pb = fichiers.vers_activite(lu_pb, "training-session-2025-03-03T18:00:00-2-b.json") if lu_pb else {}
+verifier("export Polar (exportVersion 2.x) : vélo, 30 km, 1 h, 250 m D+, FC point par point",
+         act_pb.get("sport") == "velo" and act_pb.get("distance_km") == 30.0 and act_pb.get("duree_min") == 60.0
+         and act_pb.get("denivele_m") == 250 and act_pb.get("fc_max") == 150 and lu_pb["points"][5]["fc"] == 115)
+paquet_polar = _io.BytesIO()
+with _zip.ZipFile(paquet_polar, "w") as z:  # export « Télécharger mes données » : séances, plus des fichiers à ignorer
+    z.writestr("polar-user-data-export/training-session-2025-03-02-1-a.json", json.dumps(POLAR_A))
+    z.writestr("polar-user-data-export/account-data-1.json", "{}")
+    z.writestr("polar-user-data-export/activity-2025-03-02-1.json", "{}")
+verifier("export Polar en zip : seules les séances sont prises",
+         [n for n, _ in fichiers.fichiers_du_paquet("export.zip", paquet_polar.getvalue())] == ["polar-user-data-export/training-session-2025-03-02-1-a.json"])
+verifier("JSON qui n'est pas une séance Polar : ignoré sans erreur",
+         fichiers.lire_fichier("training-session-x.json", b"{}") is None and fichiers.lire_fichier("training-session-y.json", b"pas du json") is None)
 verifier("fichier illisible : ignoré sans erreur", fichiers.lire_fichier("x.fit", b"pas un fit") is None and fichiers.lire_fichier("x.gpx", b"<rien") is None)
 existante = [{"id": "polar-1", "debut": act_gpx.get("debut", "")[:16].replace(" ", "T") + ":40", "sport": "trail"}]
 verifier("doublon : même sortie arrivée par Polar (même famille, 3 min près) ignorée", fichiers.doublon(act_gpx, existante))

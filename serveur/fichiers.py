@@ -1,6 +1,7 @@
 """Import de fichiers de sorties (pour ceux qui n'ont pas Garmin, ou pour l'historique d'une montre Polar) :
 FIT, GPX et TCX, seuls ou dans une archive zip (l'export de Strava y range des .fit.gz, .gpx.gz, .tcx.gz ; Polar Flow
-exporte une séance à la fois en FIT, GPX ou TCX).
+exporte une séance à la fois en FIT, GPX ou TCX), et les séances JSON de l'export complet du compte Polar
+(« Télécharger mes données » : training-session-….json, deux versions du format, voir lire_polar_json).
 
 Chaque sortie devient une ligne de la table activites (id `fichier-<empreinte>`, `source` = `fichier` : réimporter
 le même fichier ne crée pas de doublon), et son profil point par point est gardé au format réduit des détails
@@ -27,7 +28,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from donnees import Supabase
-from polar import sport_cloach
+from polar import SPORTS_PAR_ID, secondes, sport_cloach
 
 TAILLE_MAX = 40 * 1024 * 1024   # par envoi (une archive Strava d'une année tient en général dessous)
 SORTIES_MAX = 2000              # par envoi
@@ -170,6 +171,136 @@ def lire_xml(contenu: bytes) -> dict[str, Any] | None:
     return {"debut": _local(depart), "sport_brut": sport, "points": points}
 
 
+# ---------- Export complet du compte Polar (training-session-….json) ----------
+# Deux formes rencontrées :
+#  - récente : startTime local, durationMillis, distanceMeters, sport = { id }, hrAvg / hrMax, calories ; par exercice,
+#    samples.samples = [{ type: HEART_RATE | DISTANCE | ALTITUDE | SPEED (km/h) | CADENCE | POWER, intervalMillis,
+#    values (« NaN » pour un trou) }] et routes.route.wayPoints = [{ latitude, longitude, altitude, elapsedMillis }] ;
+#  - exportVersion 2.x : startTime, duration (PT…S), kiloCalories, averageHeartRate / maximumHeartRate ; par
+#    exercice, sport en toutes lettres, distance, ascent et samples = { heartRate: [{ dateTime, value }], distance, … },
+#    plus une liste de points GPS (latitude, longitude, altitude, dateTime).
+
+def _nombre_polar(v: Any) -> float | None:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if math.isfinite(x) else None
+
+
+def _date_polar(texte: Any) -> datetime | None:
+    """Heure locale de Polar (sans fuseau) ; une heure avec fuseau est ramenée à l'heure de Paris."""
+    t = _heure(texte)
+    return _local(t) if t else None
+
+
+def _sport_polar(sport: Any) -> str:
+    if isinstance(sport, dict):
+        sport = sport.get("id") or sport.get("name") or ""
+    sport = str(sport or "")
+    return SPORTS_PAR_ID.get(sport, sport)
+
+
+def _listes_gps(objet: Any) -> list[list[dict[str, Any]]]:
+    """Toutes les listes de points ayant latitude et longitude, où qu'elles soient rangées."""
+    trouvees = []
+    if isinstance(objet, dict):
+        for v in objet.values():
+            trouvees += _listes_gps(v)
+    elif isinstance(objet, list):
+        if objet and all(isinstance(x, dict) for x in objet[:3]) and any("latitude" in x for x in objet[:3]):
+            trouvees.append(objet)
+        else:
+            for v in objet:
+                trouvees += _listes_gps(v)
+    return trouvees
+
+
+def _points_exercice(ex: dict[str, Any], decalage: float) -> list[dict[str, Any]]:
+    """Points d'un exercice (secondes depuis le début de la séance) : mesures, puis altitude et GPS du tracé."""
+    debut = _date_polar(ex.get("startTime"))
+    par_t: dict[float, dict[str, Any]] = {}
+    def point(t: float) -> dict[str, Any]:
+        t = round(decalage + t, 1)
+        return par_t.setdefault(t, _point(t))
+    champs = {"HEART_RATE": "fc", "HEARTRATE": "fc", "DISTANCE": "dist", "ALTITUDE": "alt", "CADENCE": "cad",
+              "POWER": "w"}
+    echantillons = ex.get("samples") or {}
+    if isinstance(echantillons, dict) and isinstance(echantillons.get("samples"), list):  # forme récente
+        for serie in echantillons["samples"]:
+            cle = champs.get(str(serie.get("type", "")).upper())
+            pas = (_nombre_polar(serie.get("intervalMillis")) or 1000) / 1000
+            if not cle:
+                continue
+            for i, v in enumerate(serie.get("values") or []):
+                x = _nombre_polar(v)
+                if x is not None:
+                    point(i * pas)[cle] = x
+    elif isinstance(echantillons, dict):  # exportVersion 2.x : { heartRate: [{ dateTime, value }] }
+        noms = {"heartrate": "fc", "distance": "dist", "altitude": "alt", "cadence": "cad", "power": "w"}
+        for nom, serie in echantillons.items():
+            cle = noms.get(nom.lower())
+            if not cle or not isinstance(serie, list) or not debut:
+                continue
+            for e in serie:
+                quand, x = _date_polar(e.get("dateTime")) if isinstance(e, dict) else None, _nombre_polar(e.get("value")) if isinstance(e, dict) else None
+                if quand and x is not None:
+                    point((quand - debut).total_seconds())[cle] = x
+    for liste in _listes_gps({k: v for k, v in ex.items() if k != "samples"}) or _listes_gps(echantillons)[:1]:
+        for i, wp in enumerate(liste):
+            if "elapsedMillis" in wp or i == 0 and "dateTime" not in wp:
+                t = (_nombre_polar(wp.get("elapsedMillis")) or 0) / 1000
+            else:
+                quand = _date_polar(wp.get("dateTime"))
+                if not (quand and debut):
+                    continue
+                t = (quand - debut).total_seconds()
+            p = point(t)
+            p["lat"], p["lon"] = _nombre_polar(wp.get("latitude")), _nombre_polar(wp.get("longitude"))
+            if p["alt"] is None:
+                p["alt"] = _nombre_polar(wp.get("altitude"))
+        break
+    return [par_t[t] for t in sorted(par_t)]
+
+
+def lire_polar_json(contenu: bytes) -> dict[str, Any] | None:
+    """Séance de l'export complet du compte Polar → même forme que lire_fit (heure locale, points, résumé)."""
+    s = json.loads(contenu)
+    if not isinstance(s, dict) or not isinstance(s.get("exercises"), list):
+        return None
+    depart = _date_polar(s.get("startTime"))
+    if not depart:
+        return None
+    exercices = [e for e in s["exercises"] if isinstance(e, dict)]
+    points: list[dict[str, Any]] = []
+    for ex in exercices:
+        debut_ex = _date_polar(ex.get("startTime")) or depart
+        points += _points_exercice(ex, (debut_ex - depart).total_seconds())
+    points.sort(key=lambda p: p["t"])
+    _distance_gps(points)
+    sports = [_sport_polar(e.get("sport")) for e in exercices]
+    sport = _sport_polar(s.get("sport")) or (sports[0] if sports else "")
+    if len(set(sports)) > 1 and "MULTISPORT" not in sport and "TRIATHLON" not in sport and "DUATHLON" not in sport:
+        sport = f"MULTISPORT {sport}"
+    def somme(cle: str) -> float | None:
+        valeurs = [_nombre_polar(e.get(cle)) for e in exercices]
+        valeurs = [v for v in valeurs if v is not None]
+        return sum(valeurs) if valeurs else None
+    stats = {st.get("type"): st for e in exercices for st in ((e.get("statistics") or {}).get("statistics") or [])
+             if isinstance(st, dict)}
+    fc = stats.get("STATISTICS_TYPE_HEART_RATE") or {}
+    duree = (_nombre_polar(s.get("durationMillis")) or 0) / 1000 or secondes(s.get("duration"))
+    return {"debut": depart, "sport_brut": sport, "points": points, "duree_s": duree or None,
+            "distance_m": _nombre_polar(s.get("distanceMeters")) or _nombre_polar(s.get("distance")) or somme("distanceMeters") or somme("distance"),
+            "denivele_m": _nombre_polar(s.get("ascent")) or somme("ascent"),
+            "fc_moy": _nombre_polar(s.get("hrAvg")) or _nombre_polar(s.get("averageHeartRate")) or _nombre_polar(fc.get("avg")),
+            "fc_max": _nombre_polar(s.get("hrMax")) or _nombre_polar(s.get("maximumHeartRate")) or _nombre_polar(fc.get("max")),
+            "puissance_moy": None, "puissance_norm": None,
+            "calories": _nombre_polar(s.get("calories")) or _nombre_polar(s.get("kiloCalories")),
+            "titre": str(s.get("name") or s.get("title") or "Séance Polar")[:120],
+            "charge": _nombre_polar(s.get("trainingLoad")) or _nombre_polar((s.get("loadInformation") or {}).get("cardioLoad"))}
+
+
 def lire_fichier(nom: str, contenu: bytes) -> dict[str, Any] | None:
     nom = nom.lower()
     if nom.endswith(".gz"):
@@ -183,6 +314,8 @@ def lire_fichier(nom: str, contenu: bytes) -> dict[str, Any] | None:
             return lire_fit(contenu)
         if nom.endswith((".gpx", ".tcx")):
             return lire_xml(contenu)
+        if nom.endswith(".json"):
+            return lire_polar_json(contenu)
     except Exception as e:  # un fichier abîmé ne bloque pas les autres
         print(f"Fichier {nom} illisible : {type(e).__name__} : {e}", flush=True)
     return None
@@ -195,7 +328,8 @@ def fichiers_du_paquet(nom: str, contenu: bytes) -> list[tuple[str, bytes]]:
         with zipfile.ZipFile(io.BytesIO(contenu)) as archive:
             for membre in archive.namelist():
                 bas = membre.lower()
-                if bas.endswith((".fit", ".gpx", ".tcx", ".fit.gz", ".gpx.gz", ".tcx.gz")) and not membre.startswith("__MACOSX"):
+                polar = "training-session" in bas.rsplit("/", 1)[-1] and bas.endswith(".json")
+                if (polar or bas.endswith((".fit", ".gpx", ".tcx", ".fit.gz", ".gpx.gz", ".tcx.gz"))) and not membre.startswith("__MACOSX"):
                     sortie.append((membre, archive.read(membre)))
                 if len(sortie) >= SORTIES_MAX:
                     break
@@ -251,13 +385,13 @@ def vers_activite(lu: dict[str, Any], nom_fichier: str) -> dict[str, Any]:
     debut = lu["debut"]
     empreinte = hashlib.sha1(f"{debut.isoformat()}|{sport}|{round(r['duree_s'] or 0)}".encode()).hexdigest()[:16]
     arrondi = lambda x, n=1: round(float(x), n) if isinstance(x, (int, float)) else None
-    titre = nom_fichier.rsplit("/", 1)[-1].split(".")[0].replace("_", " ")[:120]
+    titre = lu.get("titre") or nom_fichier.rsplit("/", 1)[-1].split(".")[0].replace("_", " ")[:120]
     return {
         "id": f"fichier-{empreinte}", "source": "fichier", "jour": debut.date().isoformat(),
         "debut": debut.strftime("%Y-%m-%d %H:%M:%S"), "sport": sport, "type": str(lu.get("sport_brut") or "").lower()[:60],
         "nom": titre, "distance_km": arrondi(r["distance_m"] / 1000, 2) if r["distance_m"] else None,
         "duree_min": arrondi(r["duree_s"] / 60) if r["duree_s"] else None, "denivele_m": arrondi(r["denivele_m"], 0),
-        "fc_moy": arrondi(r["fc_moy"], 0), "fc_max": arrondi(r["fc_max"], 0), "charge": None,
+        "fc_moy": arrondi(r["fc_moy"], 0), "fc_max": arrondi(r["fc_max"], 0), "charge": arrondi(lu.get("charge")),
         "te_aerobie": None, "te_anaerobie": None, "puissance_moy": arrondi(r["puissance_moy"], 0),
         "puissance_norm": arrondi(r["puissance_norm"], 0), "calories": arrondi(r["calories"], 0),
     }

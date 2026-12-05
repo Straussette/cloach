@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icones/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icones/icone-192.png">
 <link rel="manifest" href="manifest.json">
-<meta name="app-version" content="2026-12-05.3">
+<meta name="app-version" content="2026-12-05.4">
 <title>Cloach</title>
 <style>
   /* ---------- Couleurs (clair / sombre) ---------- */
@@ -670,7 +670,7 @@
       <h2 id="titreFichiers">Importer des fichiers de sorties</h2>
       <div id="texteFichiers"></div>
       <label class="btn secondaire" style="display:inline-block; margin-top:8px">📂 Choisir des fichiers
-        <input type="file" id="choixFichiers" multiple accept=".fit,.gpx,.tcx,.zip,.gz" hidden>
+        <input type="file" id="choixFichiers" multiple accept=".fit,.gpx,.tcx,.zip,.gz,.json" hidden>
       </label>
       <p class="statut" id="statutFichiers"></p>
     </div>
@@ -2422,14 +2422,12 @@ function afficherFichiers() {
   const polar = !!etat.polar?.connecte;
   $('#titreFichiers').textContent = polar ? 'Ton historique Polar plus ancien' : 'Importer des fichiers de sorties';
   $('#texteFichiers').innerHTML = polar
-    ? `<p class="muted petit">Polar ne transmet à Cloach que les séances synchronisées après le branchement. Pour ton passé, sur un ordinateur :</p>
+    ? `<p class="muted petit">Polar ne transmet à Cloach que les séances synchronisées après le branchement. Pour tout ton passé :</p>
       <ol class="muted petit" style="margin:6px 0 0; padding-left:18px">
-        <li>sur flow.polar.com, ouvre une séance (Journal), puis « Exporter la séance » et choisis <b>TCX</b> (ou FIT si proposé) ;</li>
-        <li>recommence pour les séances qui comptent (les plus récentes et les plus longues d'abord) ;</li>
-        <li>dépose ici tous les fichiers d'un coup (ou un .zip) : les séances déjà présentes ne sont pas doublées.</li>
+        <li>sur account.polar.com (Polar Flow → Paramètres → Mon compte), choisis <b>« Télécharger mes données »</b> : Polar envoie un lien par e-mail, parfois après quelques heures ou jours ;</li>
+        <li>télécharge le .zip reçu et dépose-le ici tel quel (même depuis ton téléphone, enregistré dans Fichiers), quelle que soit sa taille.</li>
       </ol>
-      <p class="muted petit">L'export complet du compte Polar (« Télécharger mes données ») ne contient pas les fichiers des séances : passe par l'export séance par séance.</p>
-      <p class="muted petit"><b>Plus simple si tes séances vont aussi sur Strava</b> : sur strava.com, Paramètres → Mon compte → Télécharger ou supprimer votre compte → Demander une archive, puis dépose ici le .zip reçu par e-mail (même depuis ton téléphone, enregistré dans Fichiers), quelle que soit sa taille.</p>`
+      <p class="muted petit">Cloach y prend tes séances (fichiers <b>training-session</b>) avec leur FC, leur distance et leur tracé ; les séances déjà présentes ne sont pas doublées. Les fichiers TCX ou FIT exportés séance par séance depuis flow.polar.com marchent aussi.</p>`
     : `<p class="muted petit">Une autre montre (Suunto, Coros, Apple Watch…) ou Strava : dépose tes sorties en fichiers <b>.fit</b>, <b>.gpx</b> ou <b>.tcx</b>, ou une archive <b>.zip</b>. Ton coach les lit comme les autres, avec leur courbe de FC et d'allure.</p>
       <ul class="muted petit" style="margin:6px 0 0; padding-left:18px">
         <li>Strava : Paramètres → Mon compte → Télécharger ou supprimer votre compte → Demander une archive, puis dépose le .zip reçu par e-mail, quelle que soit sa taille (même depuis ton téléphone).</li>
@@ -2440,7 +2438,8 @@ function afficherFichiers() {
 // l'app lit son sommaire, garde seulement les fichiers de sorties et les renvoie par petits zips (PAQUET_ZIP octets
 // au plus), en recopiant leurs données compressées sans les décompresser. Rien à charger en entier en mémoire.
 const PAQUET_ZIP = 12 * 1024 * 1024;
-const EXT_SORTIE = /\.(fit|gpx|tcx)(\.gz)?$/i;
+const PAQUET_BRUT = 40 * 1024 * 1024; // décompressé
+const EXT_SORTIE = /(\.(fit|gpx|tcx)(\.gz)?|(^|\/)training-session[^/]*\.json)$/i; // + séances de l'export du compte Polar
 async function octets(fichier, debut, fin) { return new Uint8Array(await fichier.slice(debut, fin).arrayBuffer()); }
 // Sommaire d'une archive zip (zip64 compris) : [{ nom, methode, crc, taille, tailleBrute, decalage }]
 async function sommaireZip(fichier) {
@@ -2511,8 +2510,9 @@ async function decouperZip(fichier, rendre) {
   const paquets = [];
   for (const e of sorties) {
     const dernier = paquets[paquets.length - 1];
-    if (!dernier || dernier.taille + e.taille > PAQUET_ZIP) paquets.push({ taille: e.taille, entrees: [e] });
-    else { dernier.taille += e.taille; dernier.entrees.push(e); }
+    // Plafond aussi sur la taille décompressée : les JSON de Polar se compressent 10 fois, la mémoire du serveur est comptée
+    if (!dernier || dernier.taille + e.taille > PAQUET_ZIP || dernier.brute + e.tailleBrute > PAQUET_BRUT) paquets.push({ taille: e.taille, brute: e.tailleBrute, entrees: [e] });
+    else { dernier.taille += e.taille; dernier.brute += e.tailleBrute; dernier.entrees.push(e); }
   }
   for (const [i, p] of paquets.entries()) {
     const morceaux = [];

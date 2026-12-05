@@ -341,7 +341,7 @@ async function casParticuliers(navigateur, base) {
     const statutImport = await page.$eval('#statutFichiers', (z) => z.textContent);
     if (!(statutImport.includes('2 sorties importées') && statutImport.includes('1 déjà présente'))) verifs.push(`import de fichiers : résultat affiché (« ${statutImport} »)`);
 
-    // Archive façon Strava (photos, CSV, sorties compressées ou non) : découpée dans l'app, seules les sorties partent,
+    // Archive façon Strava (photos, CSV, sorties compressées ou non, séances JSON de l'export Polar) : découpée dans l'app, seules les sorties partent,
     // dans un zip que Python relit sans erreur (CRC compris) avec les contenus d'origine
     const dossier = fs.mkdtempSync(path.join(os.tmpdir(), 'cloach-zip-'));
     const archive = path.join(dossier, 'export_strava.zip');
@@ -353,6 +353,8 @@ with zipfile.ZipFile(${JSON.stringify(archive)}, 'w') as z:
     z.writestr('activities/111.fit.gz', gzip.compress(b'FIT' * 5000), compress_type=zipfile.ZIP_STORED)
     z.writestr('activities/222.gpx', '<gpx>' + 'x' * 20000 + '</gpx>', compress_type=zipfile.ZIP_DEFLATED)
     z.writestr('activities/333.tcx.gz', gzip.compress(b'<tcx/>' * 3000), compress_type=zipfile.ZIP_DEFLATED)
+    z.writestr('polar/training-session-2025-01-01T10:00:00-1-a.json', '{"exercises": []}' * 100, compress_type=zipfile.ZIP_DEFLATED)
+    z.writestr('polar/account-data-1.json', '{}', compress_type=zipfile.ZIP_DEFLATED)
 `]);
     ENVOIS_FICHIERS.length = 0;
     await page.setInputFiles('#choixFichiers', archive);
@@ -367,9 +369,10 @@ src = zipfile.ZipFile(sys.argv[1])
 z = zipfile.ZipFile(io.BytesIO(base64.b64decode(open(sys.argv[2]).read())))
 assert z.testzip() is None
 noms = sorted(z.namelist())
-assert noms == ['111.fit.gz', '222.gpx', '333.tcx.gz'], noms
+assert noms == ['111.fit.gz', '222.gpx', '333.tcx.gz', 'training-session-2025-01-01T10:00:00-1-a.json'], noms
+complets = {n.split('/')[-1]: n for n in src.namelist()}
 for n in noms:
-    assert z.read(n) == src.read('activities/' + n)
+    assert z.read(n) == src.read(complets[n])
 print('ok')
 `, archive, path.join(dossier, 'envoi.b64')]).toString().trim();
     } catch (e) { relu = e.stderr?.toString().trim().split('\n').pop() || e.message; }
@@ -536,7 +539,7 @@ print('ok')
     await page.waitForTimeout(400);
     await attendu('alerte « historique Polar » dans le Calendrier', page.$eval('#relanceJour', (e) => e.textContent.includes('après') && !!e.querySelector('[data-voir-fichiers]')));
     await page.click('[data-voir-fichiers]'); await page.waitForTimeout(500);
-    await attendu('le bouton mène à la carte d\'import, avec l\'export séance par séance', page.$eval('#carteFichiers', (c) => !c.hidden && c.textContent.includes('Exporter la séance') && !document.querySelector('#vueProfil, [data-vue="profil"]')?.hidden));
+    await attendu('le bouton mène à la carte d\'import, avec l\'export du compte Polar', page.$eval('#carteFichiers', (c) => !c.hidden && c.textContent.includes('Télécharger mes données') && !document.querySelector('#vueProfil, [data-vue="profil"]')?.hidden));
   });
 
   // Nouveau compte : connecté, rien sur le serveur : carte « Bien démarrer »

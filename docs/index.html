@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icones/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icones/icone-192.png">
 <link rel="manifest" href="manifest.json">
-<meta name="app-version" content="2026-12-05.2">
+<meta name="app-version" content="2026-12-05.3">
 <title>Cloach</title>
 <style>
   /* ---------- Couleurs (clair / sombre) ---------- */
@@ -2428,12 +2428,102 @@ function afficherFichiers() {
         <li>recommence pour les séances qui comptent (les plus récentes et les plus longues d'abord) ;</li>
         <li>dépose ici tous les fichiers d'un coup (ou un .zip) : les séances déjà présentes ne sont pas doublées.</li>
       </ol>
-      <p class="muted petit">L'export complet du compte Polar (« Télécharger mes données ») ne contient pas les fichiers des séances : passe par l'export séance par séance.</p>`
+      <p class="muted petit">L'export complet du compte Polar (« Télécharger mes données ») ne contient pas les fichiers des séances : passe par l'export séance par séance.</p>
+      <p class="muted petit"><b>Plus simple si tes séances vont aussi sur Strava</b> : sur strava.com, Paramètres → Mon compte → Télécharger ou supprimer votre compte → Demander une archive, puis dépose ici le .zip reçu par e-mail (même depuis ton téléphone, enregistré dans Fichiers), quelle que soit sa taille.</p>`
     : `<p class="muted petit">Une autre montre (Suunto, Coros, Apple Watch…) ou Strava : dépose tes sorties en fichiers <b>.fit</b>, <b>.gpx</b> ou <b>.tcx</b>, ou une archive <b>.zip</b>. Ton coach les lit comme les autres, avec leur courbe de FC et d'allure.</p>
       <ul class="muted petit" style="margin:6px 0 0; padding-left:18px">
-        <li>Strava : Paramètres → Mon compte → Télécharger ou supprimer votre compte → Demander une archive, puis dépose le .zip reçu par e-mail.</li>
+        <li>Strava : Paramètres → Mon compte → Télécharger ou supprimer votre compte → Demander une archive, puis dépose le .zip reçu par e-mail, quelle que soit sa taille (même depuis ton téléphone).</li>
         <li>Suunto, Coros : exporte chaque sortie en FIT depuis l'app ou le site de la marque.</li>
       </ul>`;
+}
+// Une archive (l'export Strava pèse souvent des centaines de Mo, photos comprises) n'est pas envoyée telle quelle :
+// l'app lit son sommaire, garde seulement les fichiers de sorties et les renvoie par petits zips (PAQUET_ZIP octets
+// au plus), en recopiant leurs données compressées sans les décompresser. Rien à charger en entier en mémoire.
+const PAQUET_ZIP = 12 * 1024 * 1024;
+const EXT_SORTIE = /\.(fit|gpx|tcx)(\.gz)?$/i;
+async function octets(fichier, debut, fin) { return new Uint8Array(await fichier.slice(debut, fin).arrayBuffer()); }
+// Sommaire d'une archive zip (zip64 compris) : [{ nom, methode, crc, taille, tailleBrute, decalage }]
+async function sommaireZip(fichier) {
+  const finLue = await octets(fichier, Math.max(0, fichier.size - 65557), fichier.size);
+  const v = new DataView(finLue.buffer);
+  let i = finLue.length - 22;
+  while (i >= 0 && v.getUint32(i, true) !== 0x06054b50) i--;
+  if (i < 0) throw new Error('archive zip illisible');
+  let nombre = v.getUint16(i + 10, true), tailleSommaire = v.getUint32(i + 12, true), debutSommaire = v.getUint32(i + 16, true);
+  if (debutSommaire === 0xffffffff || nombre === 0xffff) { // zip64 : le localisateur précède la fin de l'archive
+    const loc = i - 20;
+    if (loc < 0 || v.getUint32(loc, true) !== 0x07064b50) throw new Error('archive zip illisible');
+    const pos64 = Number(v.getBigUint64(loc + 8, true));
+    const r = new DataView((await octets(fichier, pos64, pos64 + 56)).buffer);
+    nombre = Number(r.getBigUint64(32, true)); tailleSommaire = Number(r.getBigUint64(40, true)); debutSommaire = Number(r.getBigUint64(48, true));
+  }
+  const som = await octets(fichier, debutSommaire, debutSommaire + tailleSommaire);
+  const d = new DataView(som.buffer), entrees = [];
+  for (let p = 0, n = 0; n < nombre && p + 46 <= som.length && d.getUint32(p, true) === 0x02014b50; n++) {
+    const lNom = d.getUint16(p + 28, true), lExtra = d.getUint16(p + 30, true), lCom = d.getUint16(p + 32, true);
+    const e = { nom: new TextDecoder().decode(som.subarray(p + 46, p + 46 + lNom)), methode: d.getUint16(p + 10, true),
+      crc: d.getUint32(p + 16, true), taille: d.getUint32(p + 20, true), tailleBrute: d.getUint32(p + 24, true), decalage: d.getUint32(p + 42, true) };
+    // Champ zip64 : valeurs sur 8 octets, dans l'ordre, pour celles marquées 0xFFFFFFFF
+    for (let x = p + 46 + lNom; x + 4 <= p + 46 + lNom + lExtra;) {
+      const id = d.getUint16(x, true), lg = d.getUint16(x + 2, true);
+      if (id === 1) {
+        let y = x + 4;
+        for (const k of ['tailleBrute', 'taille', 'decalage']) if (e[k] === 0xffffffff) { e[k] = Number(d.getBigUint64(y, true)); y += 8; }
+      }
+      x += 4 + lg;
+    }
+    entrees.push(e);
+    p += 46 + lNom + lExtra + lCom;
+  }
+  return entrees;
+}
+// Petit zip fait des données compressées d'origine (en-têtes réécrits, sans descripteur de données)
+function zipDe(morceaux) {
+  const parties = [], sommaire = [];
+  let pos = 0;
+  for (const { nom, methode, crc, taille, tailleBrute, donnees } of morceaux) {
+    const n = new TextEncoder().encode(nom);
+    const entete = (central) => {
+      const t = new Uint8Array((central ? 46 : 30) + n.length), w = new DataView(t.buffer);
+      w.setUint32(0, central ? 0x02014b50 : 0x04034b50, true);
+      const o = central ? 2 : 0;
+      if (central) w.setUint16(4, 20, true);
+      w.setUint16(4 + o, 20, true); w.setUint16(6 + o, 0x800, true); w.setUint16(8 + o, methode, true);
+      w.setUint32(14 + o, crc, true); w.setUint32(18 + o, taille, true); w.setUint32(22 + o, tailleBrute, true);
+      w.setUint16(26 + o, n.length, true);
+      if (central) w.setUint32(42, pos, true);
+      t.set(n, central ? 46 : 30);
+      return t;
+    };
+    sommaire.push(entete(true));
+    const local = entete(false);
+    parties.push(local, donnees);
+    pos += local.length + donnees.length;
+  }
+  const tailleSom = sommaire.reduce((t, x) => t + x.length, 0), fin = new Uint8Array(22), w = new DataView(fin.buffer);
+  w.setUint32(0, 0x06054b50, true); w.setUint16(8, morceaux.length, true); w.setUint16(10, morceaux.length, true);
+  w.setUint32(12, tailleSom, true); w.setUint32(16, pos, true);
+  return new Blob([...parties, ...sommaire, fin], { type: 'application/zip' });
+}
+// Découpe une archive en petits zips de sorties ; rendre(paquet, numero, total) envoie chacun
+async function decouperZip(fichier, rendre) {
+  const sorties = (await sommaireZip(fichier)).filter((e) => EXT_SORTIE.test(e.nom) && !e.nom.startsWith('__MACOSX') && [0, 8].includes(e.methode) && e.taille < PAQUET_ZIP);
+  const paquets = [];
+  for (const e of sorties) {
+    const dernier = paquets[paquets.length - 1];
+    if (!dernier || dernier.taille + e.taille > PAQUET_ZIP) paquets.push({ taille: e.taille, entrees: [e] });
+    else { dernier.taille += e.taille; dernier.entrees.push(e); }
+  }
+  for (const [i, p] of paquets.entries()) {
+    const morceaux = [];
+    for (const e of p.entrees) {
+      const local = new DataView((await octets(fichier, e.decalage, e.decalage + 30)).buffer);
+      const debut = e.decalage + 30 + local.getUint16(26, true) + local.getUint16(28, true);
+      morceaux.push({ ...e, nom: e.nom.split('/').pop(), donnees: await octets(fichier, debut, debut + e.taille) });
+    }
+    await rendre(zipDe(morceaux), i + 1, paquets.length, p.entrees.length);
+  }
+  return sorties.length;
 }
 const lireEnBase64 = (fichier) => new Promise((ok, ko) => {
   const lecteur = new FileReader();
@@ -2447,14 +2537,28 @@ $('#choixFichiers').addEventListener('change', async (e) => {
   if (!liste.length) return;
   const zone = $('#statutFichiers');
   const total = { importees: 0, doublons: 0, illisibles: 0 };
+  const envoyer = async (blob, nom) => {
+    const r = await appelerServeur('fichiers/importer', { nom, contenu: await lireEnBase64(blob) });
+    for (const k of Object.keys(total)) total[k] += r[k] || 0;
+  };
   for (const [i, f] of liste.entries()) {
-    if (f.size > 40 * 1024 * 1024) { total.illisibles += 1; continue; }
-    statut(zone, `Import ${i + 1} / ${liste.length} : ${f.name}… (jusqu'à 30 secondes de plus si le serveur dormait)`);
     try {
-      const r = await appelerServeur('fichiers/importer', { nom: f.name, contenu: await lireEnBase64(f) });
-      for (const k of Object.keys(total)) total[k] += r[k] || 0;
+      if (/\.zip$/i.test(f.name)) {
+        // Archive : découpée ici, seuls les fichiers de sorties partent au serveur
+        statut(zone, `Lecture de l'archive ${f.name}…`);
+        const n = await decouperZip(f, async (paquet, k, nb, dedans) => {
+          statut(zone, `${f.name} : envoi ${k} / ${nb} (${dedans} sortie${dedans > 1 ? 's' : ''})… Garde l'app ouverte. ${total.importees} importée${total.importees > 1 ? 's' : ''} pour l'instant.`);
+          await envoyer(paquet, `paquet-${k}.zip`);
+        });
+        if (!n) total.illisibles += 1;
+        continue;
+      }
+      if (f.size > 40 * 1024 * 1024) { total.illisibles += 1; continue; }
+      statut(zone, `Import ${i + 1} / ${liste.length} : ${f.name}… (jusqu'à 30 secondes de plus si le serveur dormait)`);
+      await envoyer(f, f.name);
     } catch (err) {
       statut(zone, `Échec sur ${f.name} : ${err.message}`, true);
+      await chargerActivites();
       return;
     }
   }

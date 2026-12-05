@@ -11,6 +11,10 @@ const path = require('path');
 const http = require('http');
 const fs = require('fs');
 const { chromium } = require('playwright');
+const { execFileSync } = require('child_process');
+const os = require('os');
+// Envois au serveur d'import de fichiers (pour vérifier le découpage des archives)
+const ENVOIS_FICHIERS = [];
 
 const RACINE = path.join(__dirname, '..', 'docs');
 const jour = (d) => { const x = new Date(); x.setDate(x.getDate() + d); return x.toISOString().slice(0, 10); };
@@ -110,7 +114,7 @@ async function ouvrir(navigateur, base, { theme = 'light', etat = ETAT, session 
     // Réponses du serveur dans leur vraie forme (voir zones.repartition(), garmin.py)
     if (u.includes('/garmin/repartition')) return r.fulfill({ json: REPARTITION });
     if (u.includes('/garmin/records')) return r.fulfill({ json: { records: [] } });
-    if (u.includes('/fichiers/importer')) return r.fulfill({ json: { importees: 2, doublons: 1, illisibles: 0 } });
+    if (u.includes('/fichiers/importer')) { ENVOIS_FICHIERS.push(JSON.parse(r.request().postData() || '{}')); return r.fulfill({ json: { importees: 2, doublons: 1, illisibles: 0 } }); }
     if (u.includes('/importer')) return r.fulfill({ json: { nombre: u.includes('/polar/') ? 3 : 0 } });
     if (u.includes('/intervals/brancher')) return r.fulfill({ json: { connecte: true, nom: 'Test Intervals' } });
     if (u.includes('/intervals/etat')) return r.fulfill({ json: { connecte: !!etat?.intervals?.connecte } });
@@ -336,6 +340,41 @@ async function casParticuliers(navigateur, base) {
     await page.waitForFunction(() => /importée|Échec/.test(document.querySelector('#statutFichiers').textContent), null, { timeout: 5000 }).catch(() => {});
     const statutImport = await page.$eval('#statutFichiers', (z) => z.textContent);
     if (!(statutImport.includes('2 sorties importées') && statutImport.includes('1 déjà présente'))) verifs.push(`import de fichiers : résultat affiché (« ${statutImport} »)`);
+
+    // Archive façon Strava (photos, CSV, sorties compressées ou non) : découpée dans l'app, seules les sorties partent,
+    // dans un zip que Python relit sans erreur (CRC compris) avec les contenus d'origine
+    const dossier = fs.mkdtempSync(path.join(os.tmpdir(), 'cloach-zip-'));
+    const archive = path.join(dossier, 'export_strava.zip');
+    execFileSync('python3', ['-c', `
+import zipfile, os, gzip
+with zipfile.ZipFile(${JSON.stringify(archive)}, 'w') as z:
+    z.writestr('activities.csv', 'id,nom\\n1,Footing', compress_type=zipfile.ZIP_DEFLATED)
+    z.writestr('media/photo.jpg', os.urandom(2_000_000), compress_type=zipfile.ZIP_STORED)
+    z.writestr('activities/111.fit.gz', gzip.compress(b'FIT' * 5000), compress_type=zipfile.ZIP_STORED)
+    z.writestr('activities/222.gpx', '<gpx>' + 'x' * 20000 + '</gpx>', compress_type=zipfile.ZIP_DEFLATED)
+    z.writestr('activities/333.tcx.gz', gzip.compress(b'<tcx/>' * 3000), compress_type=zipfile.ZIP_DEFLATED)
+`]);
+    ENVOIS_FICHIERS.length = 0;
+    await page.setInputFiles('#choixFichiers', archive);
+    await page.waitForFunction(() => /importée|Échec/.test(document.querySelector('#statutFichiers').textContent), null, { timeout: 8000 }).catch(() => {});
+    const paquets = ENVOIS_FICHIERS.filter((e) => /^paquet-/.test(e.nom || ''));
+    fs.writeFileSync(path.join(dossier, 'envoi.b64'), paquets[0]?.contenu || '');
+    let relu = '';
+    try {
+      relu = execFileSync('python3', ['-c', `
+import zipfile, base64, io, sys
+src = zipfile.ZipFile(sys.argv[1])
+z = zipfile.ZipFile(io.BytesIO(base64.b64decode(open(sys.argv[2]).read())))
+assert z.testzip() is None
+noms = sorted(z.namelist())
+assert noms == ['111.fit.gz', '222.gpx', '333.tcx.gz'], noms
+for n in noms:
+    assert z.read(n) == src.read('activities/' + n)
+print('ok')
+`, archive, path.join(dossier, 'envoi.b64')]).toString().trim();
+    } catch (e) { relu = e.stderr?.toString().trim().split('\n').pop() || e.message; }
+    if (paquets.length !== 1 || relu !== 'ok') verifs.push(`archive zip découpée dans l'app : ${paquets.length} paquet(s), relecture « ${relu} »`);
+    fs.rmSync(dossier, { recursive: true, force: true });
   });
   await cas('sans montre, Polar pas configuré', { etat: sansMontre, polar: { configure: false, connecte: false } }, async ({ page, attendu, onglet }) => {
     await onglet('profil');

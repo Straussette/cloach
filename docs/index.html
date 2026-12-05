@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icones/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icones/icone-192.png">
 <link rel="manifest" href="manifest.json">
-<meta name="app-version" content="2026-12-05.4">
+<meta name="app-version" content="2026-12-05.5">
 <title>Cloach</title>
 <style>
   /* ---------- Couleurs (clair / sombre) ---------- */
@@ -4366,7 +4366,7 @@ function finPlan() {
 function htmlHistoriquePolar() {
   if (!session() || sourceActive() !== 'polar' || !activitesLues || activites.length) return '';
   return `<div class="carte relance" id="relancePolar"><b>⌚ Ton historique Polar n'arrive pas tout seul</b>
-    <p class="muted petit">Polar ne transmet à Cloach que les séances synchronisées <b>après</b> le branchement : ta prochaine sortie arrivera toute seule. Pour ton passé, exporte tes séances depuis flow.polar.com et dépose-les dans Cloach.</p>
+    <p class="muted petit">Polar ne transmet à Cloach que les séances synchronisées <b>après</b> le branchement : ta prochaine sortie arrivera toute seule. Pour ton passé, demande l'export de ton compte Polar (« Télécharger mes données ») et dépose le .zip reçu dans Cloach.</p>
     <button class="btn" type="button" data-voir-fichiers>📂 Importer mon historique Polar</button></div>`;
 }
 document.addEventListener('click', (e) => { if (e.target.closest('[data-voir-fichiers]')) voirDansProfil('carteFichiers'); });

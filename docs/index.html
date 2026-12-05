@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icones/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icones/icone-192.png">
 <link rel="manifest" href="manifest.json">
-<meta name="app-version" content="2026-11-30.1">
+<meta name="app-version" content="2026-12-05.1">
 <title>Cloach</title>
 <style>
   /* ---------- Couleurs (clair / sombre) ---------- */
@@ -2898,7 +2898,7 @@ function afficherStats() {
 // Moyennes exponentielles de la charge quotidienne (42 et 7 jours), sur une période propre à la carte (puces), pour
 // zoomer sans toucher au reste de l'onglet. Sur une longue période, une valeur par jour devient illisible (la fatigue
 // sur 7 jours oscille à chaque séance) : moyenne par semaine jusqu'à un an, par mois au-delà
-const PERIODES_FORME = [['3m', '3 mois', 91], ['6m', '6 mois', 182], ['1a', '1 an', 365], ['3a', '3 ans', 1095], ['tout', 'Tout', 0]];
+const PERIODES_FORME = [['2s', '2 sem.', 14], ['1m', '1 mois', 30], ['3m', '3 mois', 91], ['6m', '6 mois', 182], ['1a', '1 an', 365], ['3a', '3 ans', 1095], ['tout', 'Tout', 0]];
 let chargeForme = {};
 function serieFormeDe(jours) {
   const fin = jourISO(), premier = Object.keys(chargeForme).sort()[0] || fin;
@@ -2929,7 +2929,8 @@ function afficherForme() {
   if (!carteOuverte('forme') || $('[data-vue="stats"]').hidden) return;
   puces($('#periodeForme'), PERIODES_FORME.map(([c, n]) => [c, n]), choix[0], (c) => { choixStats.periodeForme = c; });
   $('#carteForme .legende').innerHTML = `<span><i class="cle s1"></i>Forme (charge moyenne sur 42 jours)</span><span><i class="cle s2"></i>Fatigue (sur 7 jours)</span>${pas !== 'jour' ? `<span>moyennes par ${pas}</span>` : ''}`;
-  graphLignes($('#graphForme'), serie, ['Forme', 'Fatigue']);
+  // Sur 2 semaines ou 1 mois, un point par jour se voit
+  graphLignes($('#graphForme'), serie, ['Forme', 'Fatigue'], { marqueurs: choix[2] && choix[2] <= 30 });
 }
 
 /* ---------- Records récents (badges) ---------- */

@@ -226,6 +226,13 @@ async function parcoursComplet(navigateur, base, theme) {
     await attendu('tuiles des stats', page.$$eval('#tuiles > *', (t) => t.length >= 4));
     const cartes = page.locator('[data-vue="stats"] details.repli:not([hidden]) > summary');
     for (let i = 0; i < await cartes.count(); i++) { await cartes.nth(i).click(); await page.waitForTimeout(250); }
+    // Forme et fatigue : zoom sur 2 semaines (un point par jour, 14 marqueurs par courbe), puis retour à 6 mois
+    if (await page.isVisible('#graphForme')) {
+      await page.click('#periodeForme button:has-text("2 sem.")');
+      await attendu('forme sur 2 semaines', page.$$eval('#graphForme circle.point', (c) => c.length === 14));
+      await page.click('#periodeForme button:has-text("6 mois")');
+      await attendu('forme sur 6 mois sans marqueurs', page.$$eval('#graphForme circle.point', (c) => c.length === 0));
+    } else await attendu('carte forme visible', Promise.resolve(false));
     const filtres = page.locator('#filtrePeriode button, #filtreSport button');
     for (let i = 0; i < await filtres.count(); i++) { await filtres.nth(i).click().catch(() => {}); await page.waitForTimeout(120); }
     await liensClaude('[data-vue="stats"]');

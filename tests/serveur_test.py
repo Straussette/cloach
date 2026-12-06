@@ -478,6 +478,19 @@ verifier("intervals.icu : mesures incomplètes ignorées", intervals.vers_detail
 # ---------- Zones ----------
 verifier("zone d'une FC", zones.zone_de(150, [130, 145, 160, 170]) == 2)
 
+
+def _sorties_derive(points):
+    return [{"terrains": {"fc": {"derive": {"fc": fc, "decouplage": dec, "cv": 0.1, "duree_s": 3600}}}} for fc, dec in points]
+
+
+nette = zones.seuil1_derive(_sorties_derive([(130 + 3 * i, -2 + 1.5 * i) for i in range(10)]), "pied", 175)
+verifier("seuil 1 par la dérive : droite nette gardée", nette.get("fc") == 144 and "ecartee" not in nette)
+floue = zones.seuil1_derive(_sorties_derive([(130 + 3 * i, d) for i, d in enumerate([8, -5, 20, 0, 6, -10, 15, 2, 25, 4])]),
+                            "pied", 175)
+verifier("seuil 1 par la dérive : droite floue écartée", "fc" not in floue and floue.get("ecartee", {}).get("motif"))
+collee = zones.seuil1_derive(_sorties_derive([(140 + 3 * i, -10 + 1.2 * i) for i in range(10)]), "pied", 171)
+verifier("seuil 1 par la dérive : trop près du seuil 2, écarté", "fc" not in collee and "seuil 2" in collee["ecartee"]["motif"])
+
 if ECHECS:
     print(f"✗ Serveur : {len(ECHECS)} problème(s)\n  - " + "\n  - ".join(ECHECS))
     sys.exit(1)

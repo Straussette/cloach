@@ -30,6 +30,10 @@ NOMS_ZONES = ("Récupération", "Endurance", "Tempo", "Seuil", "VO2max")
 DECOUPLAGE_S1 = 5.0       # % : au-delà, la FC dérive, on a passé le seuil 1
 JOURS_SEUILS = 180        # fenêtre pour les seuils
 JOURS_DROITE = 120        # fenêtre pour la droite FC → puissance ou vitesse
+# Seuil 1 par la dérive écarté s’il est trop peu sûr : droite qui colle mal aux sorties, ou seuil presque collé au seuil 2
+# (zone tempo de 2 bpm) ; on reprend alors 89 % du seuil 2
+CORRELATION_MIN_S1 = 0.3
+PART_MAX_S1 = 0.93
 CV_MAX = {"pied": 0.25, "velo": 0.2}  # régularité exigée pour la dérive (écart type / moyenne des blocs de 5 min)
 
 
@@ -123,6 +127,11 @@ def seuil1_derive(analysees: list[dict[str, Any]], famille: str, fc_s2: float) -
     a0, b = droite
     valeur = (DECOUPLAGE_S1 - a0) / b
     bornee = min(max(valeur, fc_s2 * 0.8), fc_s2 * 0.95)
+    if r is None or r < CORRELATION_MIN_S1 or bornee > fc_s2 * PART_MAX_S1:
+        motif = ("la droite colle mal aux sorties" if r is None or r < CORRELATION_MIN_S1
+                 else f"trop près du seuil 2 (plus de {round(PART_MAX_S1 * 100)} %)")
+        return {**base, "ecartee": {"fc": round(bornee), "correlation": round(r, 2) if r is not None else None,
+                                    "motif": motif}}
     confiance = "haute" if len(points) >= 12 and (r or 0) >= 0.4 and bornee == valeur else "moyenne"
     return {**base, "fc": round(bornee), "methode": f"dérive cardiaque sur {len(points)} sorties régulières",
             "confiance": confiance, "correlation": round(r, 2) if r is not None else None}
@@ -198,13 +207,18 @@ def calculer(activites: list[dict[str, Any]], aujourdhui: date, manuel: dict[str
             continue
         s1 = seuil1_derive(analysees, famille, s2["fc"])
         sorties_derive = s1.get("sorties", 0) if s1 else 0
-        if not s1 or "fc" not in s1:
+        if s1 and "ecartee" in s1:
+            e = s1["ecartee"]
+            s1 = {"fc": round(s2["fc"] * 0.89), "confiance": "faible", "sorties": sorties_derive,
+                  "methode": f"89 % du seuil 2 (dérive écartée : {e['motif']}, elle donnait {e['fc']} bpm)",
+                  "derive_ecartee": e}
+        elif not s1 or "fc" not in s1:
             s1 = {"fc": round(s2["fc"] * 0.89), "methode": "89 % du seuil 2 (pas assez de sorties régulières pour la dérive)",
                   "confiance": "faible", "sorties": sorties_derive}
         d = (dfa or {}).get(famille) or {}
         if _nombre(d.get("fc_s1")) and d.get("sorties", 0) >= 2:
             s1 = {"fc": round(d["fc_s1"]), "methode": f"DFA α1 = 0,75 sur {d['sorties']} sorties", "confiance": "haute",
-                  "derive": s1.get("fc")}
+                  "derive": s1.get("fc") if s1.get("methode", "").startswith("dérive") else None}
         if _nombre(m.get("fc_s1")):
             s1 = {"fc": round(float(m["fc_s1"])), "methode": "saisi par l'athlète", "confiance": "saisie"}
         s1["fc"] = min(s1["fc"], s2["fc"] - 3)

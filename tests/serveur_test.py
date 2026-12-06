@@ -172,6 +172,8 @@ class _BasePolar:
         return json.dumps({"access_token": "t", "polar_id": "42", "nom": "S"})
     def ecrire_activites(self, uid, lignes):
         self.ecrites = lignes
+    def lire_activites(self, uid, debut=None, fin=None):
+        return self.ecrites
     def noter_import_polar(self, uid, bilan):
         self.bilan = bilan
     series, completees = {}, {}

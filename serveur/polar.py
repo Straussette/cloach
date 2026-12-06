@@ -314,8 +314,13 @@ class Polars:
                      sports=sorted({str(e.get("detailed-sport-info") or e.get("sport") or "") for e in recues})[:10])
         if activites:
             self.base.ecrire_activites(uid, activites)
+        if converties:
+            # Profil détaillé de toutes les sorties reçues déjà dans le compte, même hors de la période demandée
+            # (l'app ne redemande que les derniers jours : les sorties plus anciennes l'attendraient sinon)
             try:
-                bilan["profils"] = self._profils(uid, jeton, activites)
+                jours = sorted(a["jour"] for a in converties)
+                presentes = {e.get("id") for e in self.base.lire_activites(uid, jours[0], jours[-1])}
+                bilan["profils"] = self._profils(uid, jeton, [a for a in converties if a["id"] in presentes])
             except Exception as e:  # le profil détaillé ne doit jamais bloquer l'import
                 bilan["erreur_profils"] = type(e).__name__
         self.base.noter_import_polar(uid, bilan)

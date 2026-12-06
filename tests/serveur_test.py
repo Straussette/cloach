@@ -153,8 +153,8 @@ _souligne = polar.vers_activite({"id": 7, "start_time": "2026-12-01T18:00:00", "
 verifier("Polar : champs à soulignés lus (sport détaillé, FC, charge cardio)", _souligne and _souligne["sport"] == "trail"
          and _souligne["fc_moy"] == 150 and _souligne["charge"] == 88.2 and _souligne["jour"] == "2026-12-01")
 verifier("Polar : sortie sans date ignorée", polar.vers_activite({"id": "x"}) is None)
-verifier("Polar : colonnes identiques à Strava", sortie and set(sortie) == set(__import__("strava").vers_activite(
-    {"id": 1, "start_date_local": "2026-11-20T07:15:00Z", "sport_type": "Run"})))
+verifier("Polar : colonnes de Strava, sauf le dénivelé (jamais écrasé par un réimport)", sortie and set(sortie) | {"denivele_m"}
+         == set(__import__("strava").vers_activite({"id": 1, "start_date_local": "2026-11-20T07:15:00Z", "sport_type": "Run"})))
 # Import Polar : liste vide → flux par transactions (réponses simulées dans la forme d'AccessLink), bilan gardé
 class _ReponsePolar:
     def __init__(self, statut, corps=None):
@@ -220,6 +220,16 @@ verifier("Polar : bilan (reçues, gardées, hors période)", _bilan["recues"] ==
 verifier("Polar : natation importée", [a["sport"] for a in _base.ecrites] == ["natation"])
 verifier("Polar : profil détaillé tiré du fichier FIT de la sortie", _bilan.get("profils") == 1 and "polar-1" in _base.series
          and json.loads(gzip.decompress(_base.series["polar-1"]))["activityDetailMetrics"])
+_base.completees.clear()
+polar.requests.request = _faux_request
+try:
+    _bilan2 = _p.importer("u", _date(2026, 11, 5), _date(2026, 12, 5))
+    _bilan3 = _p.importer("u", _date(2026, 11, 5), _date(2026, 12, 5))
+finally:
+    polar.requests.request = _vrai_request
+verifier("Polar : un réimport n'efface pas le dénivelé, et le reprend du fichier s'il manque",
+         "denivele_m" not in _base.ecrites[0] and (_base.completees.get("polar-1") or {}).get("denivele_m", 0) > 0
+         and _bilan2.get("profils") == 1 and _bilan3.get("profils") == 0)
 verifier("Polar : routes /polar/* déclarées", any("/polar/" in getattr(r, "path", "") for r in serveur.mcp._custom_starlette_routes)
          if hasattr(serveur.mcp, "_custom_starlette_routes") else True)
 
@@ -477,6 +487,27 @@ verifier("intervals.icu : mesures incomplètes ignorées", intervals.vers_detail
 
 # ---------- Zones ----------
 verifier("zone d'une FC", zones.zone_de(150, [130, 145, 160, 170]) == 2)
+
+
+verifier("Daniels : un semi en 1 h 42 vaut un VDOT de 45 environ", 44 < zones.vdot(21430, 102 * 60) < 46)
+_al = zones.allures_course([{"id": "s", "sport": "course", "jour": "2026-11-29", "distance_km": 21.43, "duree_min": 102,
+                             "denivele_m": 97},
+                            {"id": "v", "sport": "course", "jour": "2026-11-20", "distance_km": 10, "duree_min": 40,
+                             "denivele_m": 400},
+                            {"id": "t", "sport": "trail", "jour": "2026-11-21", "distance_km": 10, "duree_min": 40, "denivele_m": 0}],
+                           _date(2026, 12, 6))
+verifier("allures : meilleure sortie plate de course (ni vallonnée, ni trail), seuils et 5 zones en ordre",
+         _al and _al["reference"]["id"] == "s" and _al["seuil1"]["vitesse"] < _al["seuil2"]["vitesse"]
+         and 4 * 60 + 40 < 1000 / _al["seuil2"]["vitesse"] < 4 * 60 + 52
+         and [z["vitesse"][1] for z in _al["zones"][:4]] == sorted(z["vitesse"][1] for z in _al["zones"][:4]))
+verifier("allures : une sortie exclue des records d'allure ne compte pas",
+         zones.allures_course([{"id": "s", "sport": "course", "jour": "2026-11-29", "distance_km": 21.43, "duree_min": 102,
+                                "denivele_m": 97}], _date(2026, 12, 6), {"s"}) is None)
+_zc = zones.calculer([{"id": "s", "sport": "course", "jour": "2026-11-29", "distance_km": 21.43, "duree_min": 102,
+                       "denivele_m": 97}], _date(2026, 12, 6), {"pied": {"reference": "allure"}})
+verifier("zones sans cardio : allures et référence quand même", _zc["pied"]["reference"] == "allure" and _zc["pied"]["allures"])
+verifier("corrections : la référence cardio / allure est gardée", __import__("garmin")._manuel_propre(
+    {"pied": {"reference": "allure", "fc_max": "abc"}, "velo": {"reference": "allure"}}) == {"pied": {"reference": "allure"}})
 
 
 def _sorties_derive(points):

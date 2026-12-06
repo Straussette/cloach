@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icones/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icones/icone-192.png">
 <link rel="manifest" href="manifest.json">
-<meta name="app-version" content="2026-12-05.5">
+<meta name="app-version" content="2026-12-06.1">
 <title>Cloach</title>
 <style>
   /* ---------- Couleurs (clair / sombre) ---------- */
@@ -634,6 +634,7 @@
       <h2>Mes zones</h2>
       <p class="muted petit">Calées sur tes deux seuils, estimés dans tes propres sorties plutôt que par des pourcentages de la FC max. Le coach s'en sert pour les cibles de tes séances.</p>
       <div class="puces compactes" id="sportZones" style="margin:8px 0"></div>
+      <div class="puces compactes" id="referenceZones" style="margin:0 0 8px" hidden></div>
       <div id="zones"></div>
       <details class="corriger" id="corrigerZones">
         <summary>Corriger mes valeurs (test d'effort, labo…)</summary>
@@ -3882,7 +3883,7 @@ function plage(bas, haut, f) {
   return `${f(bas)}–${f(haut)}`;
 }
 async function chargerZones(recalculer = false) {
-  if (!session() || !etat.garmin?.connecte || zonesEnCours) return;
+  if (!session() || zonesEnCours) return;
   const z = etat.zones;
   const recent = z?.date && z.date >= decaler(jourISO(), -7);
   if (!recalculer && recent && (z.pied || z.velo)) return;
@@ -3981,13 +3982,22 @@ $('#memoire').addEventListener('click', async (e) => {
 
 function afficherZones() {
   const carte = $('#carteZones');
-  carte.hidden = !session() || !etat.garmin?.connecte;
+  carte.hidden = !session();
   if (carte.hidden) return;
+  $('#btnDfa').hidden = !etat.garmin?.connecte; // le DFA α1 lit le fichier d'origine chez Garmin
   const z = etat.zones;
-  const famille = choixStats.familleZones || (z?.pied?.seuil2 || !z?.velo?.seuil2 ? 'pied' : 'velo');
+  const famille = choixStats.familleZones || (z?.pied?.seuil2 || z?.pied?.allures || !z?.velo?.seuil2 ? 'pied' : 'velo');
   puces($('#sportZones'), FAMILLES_ZONES, famille, (c) => { choixStats.familleZones = c; afficherZones(); });
   const f = z?.[famille];
-  if (!z || (!z.pied && !z.velo)) {
+  // Course + trail : zones d'allure, indépendantes du cardio, pour qui ne s'y fie pas
+  const parAllure = famille === 'pied' && f?.allures && (f.reference === 'allure' || !f.seuil2);
+  $('#referenceZones').hidden = !(famille === 'pied' && f?.allures && f.seuil2);
+  if (!$('#referenceZones').hidden) {
+    puces($('#referenceZones'), [['fc', '❤️ Repères cardio'], ['allure', '⏱️ Repères allure']], f.reference === 'allure' ? 'allure' : 'fc', changerReferenceZones);
+  }
+  if (parAllure) {
+    $('#zones').innerHTML = htmlZonesAllure(f.allures, z.date);
+  } else if (!z || (!z.pied && !z.velo)) {
     $('#zones').innerHTML = zonesEnCours ? '<p class="chargement">Calcul de tes zones à partir de tes sorties…</p>' : '<p class="muted petit">Pas encore calculées.</p>';
   } else if (!f || !f.seuil2) {
     $('#zones').innerHTML = `<p class="muted petit">${esc(f?.manque || 'Pas assez de sorties de ce sport.')} Les sorties s'analysent quand tu les ouvres dans le Calendrier, ou depuis Stats → Selon le relief → Analyser.</p>`;
@@ -4028,6 +4038,38 @@ function afficherZones() {
       : `<span class="muted">${esc(x.raison || 'non exploitable')}</span>`}</li>`).join('')}</ul>
     ${(d.sorties || []).some((x) => x.valable) ? '' : '<p class="muted petit">Le DFA α1 demande une ceinture cardio, l\'option d\'enregistrement de la VFC sur la montre, et une sortie où l\'intensité monte progressivement (par exemple un échauffement long puis des paliers).</p>'}` : '';
 }
+// Zones d'allure (serveur : zones.allures_course) : niveau VDOT de la meilleure sortie plate des 12 derniers mois
+function htmlZonesAllure(a, date) {
+  const r = a.reference || {};
+  const duree = r.duree_min ? `${Math.floor(r.duree_min / 60) ? Math.floor(r.duree_min / 60) + ' h ' : ''}${String(Math.round(r.duree_min % 60)).padStart(2, '0')} min` : '';
+  const ligne = (nom, valeur, methode) => `<div class="ligne"><span class="nom">${nom}</span><span class="valeur">${valeur}</span>${methode ? `<span class="methode">${methode}</span>` : ''}</div>`;
+  return `<div class="seuils">
+      ${ligne('Niveau <span class="muted">(VDOT)</span>', esc(nombre(a.vdot, 1)), `d'après ${r.jour ? esc(dateLisible(r.jour, false)) : 'une sortie'} : ${esc(nombre(r.distance_km, 1))} km en ${esc(duree)} · confiance ${esc(a.confiance || '')}`)}
+      ${ligne('Seuil 1 <span class="muted">(aérobie)</span>', esc(allureDe(a.seuil1.vitesse)), 'proche de l\'allure marathon')}
+      ${ligne('Seuil 2 <span class="muted">(anaérobie)</span>', esc(allureDe(a.seuil2.vitesse)), 'allure tenue environ 1 h à fond')}
+    </div>
+    <div class="table-zones"><table class="terrains">
+      <thead><tr><th scope="col">Zone</th><th scope="col">Allure <span class="muted">/km, à plat</span></th></tr></thead>
+      <tbody>${a.zones.map((x) => `<tr>
+        <td><i class="cle carre z${x.zone}"></i>${x.zone} ${esc(NOMS_COURTS_ZONES[x.zone - 1])}</td>
+        <td>${esc(plage(x.vitesse[1], x.vitesse[0], (v) => allureDe(v).replace(' /km', '')))}</td>
+      </tr>`).join('')}</tbody>
+    </table></div>
+    <p class="muted petit">Sans le cardio : d'après ta course plate la plus rapide des 12 derniers mois (méthode de Daniels). Une sortie d'entraînement n'est pas toujours courue à fond : si tu as un chrono récent plus rapide, dis-le au coach. En côte, fie-toi à l'effort plutôt qu'à l'allure. Calculées le ${esc(dateLisible(date, false))}.${zonesEnCours ? ' Mise à jour…' : ''}</p>`;
+}
+async function changerReferenceZones(reference) {
+  if ((etat.zones?.pied?.reference || 'fc') === reference) return;
+  const manuel = { ...((etat.zones || {}).manuel || {}) };
+  manuel.pied = { ...(manuel.pied || {}), reference };
+  zonesEnCours = true;
+  afficherZones();
+  try {
+    etat.zones = await appelerGarmin('zones', { manuel });
+    await synchroniser();
+  } catch (e) { alert('Échec : ' + e.message); }
+  zonesEnCours = false;
+  afficherZones();
+}
 $('#btnRecalculerZones').onclick = () => chargerZones(true);
 $('#btnDfa').onclick = async () => {
   const b = $('#btnDfa');
@@ -4047,6 +4089,8 @@ $('#formZones').onsubmit = async (e) => {
   const famille = choixStats.familleZones || 'pied';
   const valeurs = {};
   for (const k of ['fc_max', 'fc_s1', 'fc_s2']) if ($('#z-' + k).value) valeurs[k] = Number($('#z-' + k).value);
+  const avant = ((etat.zones || {}).manuel || {})[famille] || {};
+  if (avant.reference) valeurs.reference = avant.reference; // le choix cardio / allure reste
   const manuel = { ...((etat.zones || {}).manuel || {}), [famille]: valeurs };
   document.activeElement?.blur();
   statut($('#statutZones'), 'Enregistrement…');
@@ -4063,7 +4107,7 @@ const cacheIntensite = new Map(), intensiteEnCours = new Set();
 const cleIntensite = () => `${Number(choixStats.semainesIntensite) || 12}|${choixStats.familleIntensite || ''}|${jourISO()}|${etat.zones?.date || ''}`;
 async function afficherIntensite() {
   const carte = $('#carteIntensite');
-  carte.hidden = !etat.garmin?.connecte || !activites.some((a) => ['course', 'trail', 'velo'].includes(a.sport));
+  carte.hidden = !session() || !activites.some((a) => ['course', 'trail', 'velo'].includes(a.sport));
   if (carte.hidden || !carte.open) return;
   const semaines = Number(choixStats.semainesIntensite) || 12, famille = choixStats.familleIntensite || '';
   puces($('#periodeIntensite'), [['4', '4 sem.'], ['12', '12 sem.'], ['26', '26 sem.']], String(semaines), (c) => { choixStats.semainesIntensite = c; });

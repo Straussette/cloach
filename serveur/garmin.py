@@ -403,8 +403,10 @@ class Garmins:
         if manuel is not None:
             ancien["manuel"] = manuel
         activites = self.base.lire_activites(uid, (date.today() - timedelta(days=400)).isoformat(), complet=True)
+        exclues = {i for i, e in (etat.get("exclusions") or {}).items()
+                   if isinstance(e, dict) and {"vitesse", "tout"} & set(e.get("mesures") or [])}
         calcul = zones.calculer(activites, date.today(), ancien.get("manuel"), (ancien.get("dfa") or {}),
-                                self._fc_repos(uid))
+                                self._fc_repos(uid), exclues)
         nouveau = {**calcul, **{k: ancien[k] for k in ("manuel", "dfa") if ancien.get(k)}}
         etat = self.base.lire_etat(uid)  # relu : l'app a pu écrire entre-temps
         etat["zones"] = nouveau
@@ -736,6 +738,8 @@ def _manuel_propre(manuel: dict[str, Any]) -> dict[str, Any]:
                 continue
             if bas <= v <= haut:
                 f[cle] = round(v)
+        if famille == "pied" and valeurs.get("reference") in ("fc", "allure"):
+            f["reference"] = valeurs["reference"]
         if f:
             propre[famille] = f
     return propre

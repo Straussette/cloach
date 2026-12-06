@@ -82,6 +82,13 @@ ETAT.zones = {
     fc_max: { valeur: 188, methode: 'deuxième plus haute' }, bornes_fc: [140, 152, 165, 172],
     seuil1: { fc: 152, vitesse: 3.4, methode: 'dérive', confiance: 'moyenne' }, seuil2: { fc: 172, vitesse: 4.0, puissance: 300, methode: 'FC tenue', confiance: 'bonne' },
     zones: [1, 2, 3, 4, 5].map((z) => ({ zone: z, nom: `Z${z}`, fc: [120 + 10 * z, 130 + 10 * z], vitesse: [2.5 + z / 5, 2.7 + z / 5] })),
+    // Zones d'allure (zones.allures_course()) et référence choisie
+    reference: 'fc',
+    allures: {
+      vdot: 44.9, reference: { id: 'r1', jour: jour(-7), nom: 'Course', distance_km: 21.43, duree_min: 102 },
+      seuil1: { vitesse: 3.19 }, seuil2: { vitesse: 3.5 }, sorties: 30, methode: 'VDOT', confiance: 'moyenne',
+      zones: [[null, 2.72], [2.72, 3.19], [3.19, 3.4], [3.4, 3.66], [3.66, null]].map((v, k) => ({ zone: k + 1, nom: `Z${k + 1}`, vitesse: v })),
+    },
   },
 };
 
@@ -114,6 +121,12 @@ async function ouvrir(navigateur, base, { theme = 'light', etat = ETAT, session 
     // Réponses du serveur dans leur vraie forme (voir zones.repartition(), garmin.py)
     if (u.includes('/garmin/repartition')) return r.fulfill({ json: REPARTITION });
     if (u.includes('/garmin/records')) return r.fulfill({ json: { records: [] } });
+    if (u.includes('/garmin/zones')) {
+      const manuel = JSON.parse(r.request().postData() || '{}').manuel;
+      const z = JSON.parse(JSON.stringify(ETAT.zones));
+      if (manuel) { z.manuel = manuel; z.pied.reference = manuel.pied?.reference || 'fc'; }
+      return r.fulfill({ json: z });
+    }
     if (u.includes('/fichiers/importer')) { ENVOIS_FICHIERS.push(JSON.parse(r.request().postData() || '{}')); return r.fulfill({ json: { importees: 2, doublons: 1, illisibles: 0 } }); }
     if (u.includes('/importer')) return r.fulfill({ json: { nombre: u.includes('/polar/') ? 3 : 0 } });
     if (u.includes('/intervals/brancher')) return r.fulfill({ json: { connecte: true, nom: 'Test Intervals' } });
@@ -254,6 +267,11 @@ async function parcoursComplet(navigateur, base, theme) {
     await page.click('[data-retirer-evt="e2"]'); await page.waitForTimeout(400);
     await attendu('événement retiré du calendrier', page.evaluate(() => !etat.evenements.some((e) => e.id === 'e2')));
     await attendu('carte mémoire', page.$eval('#carteMemoire', (e) => !e.hidden));
+    await attendu('zones : choix des repères cardio / allure', page.$eval('#referenceZones', (e) => !e.hidden && e.textContent.includes('allure')));
+    await page.click('#referenceZones [data-cle="allure"]'); await page.waitForTimeout(500);
+    await attendu('zones d\'allure affichées (VDOT, allures aux seuils, 5 zones)', page.$eval('#zones', (e) => e.textContent.includes('VDOT')
+      && e.textContent.includes('/km') && e.querySelectorAll('tbody tr').length === 5));
+    await attendu('choix « allure » enregistré dans les corrections', page.evaluate(() => etat.zones?.manuel?.pied?.reference === 'allure'));
     await liensClaude('[data-vue="profil"]');
     await largeur('Profil');
 

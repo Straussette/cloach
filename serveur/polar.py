@@ -149,7 +149,7 @@ def vers_activite(e: dict[str, Any]) -> dict[str, Any] | None:
         "type": str(detail).lower(), "nom": str(detail).replace("_", " ").capitalize()[:200],
         "distance_km": arrondi(e["distance"] / 1000, 2) if isinstance(e.get("distance"), (int, float)) and e["distance"] > 0 else None,
         "duree_min": arrondi(duree / 60) if duree else None,
-        "denivele_m": None,  # absent du résumé de Polar
+        # pas de denivele_m : absent du résumé de Polar, repris du fichier FIT (_profils) et jamais écrasé par un réimport
         "fc_moy": arrondi(fc.get("average"), 0), "fc_max": arrondi(fc.get("maximum"), 0),
         # « Training load » de Polar, à la place de la charge Garmin (même ordre de grandeur, calcul différent)
         "charge": arrondi(charge_polar(e)),
@@ -247,6 +247,7 @@ class Polars:
 
     analyser: Callable[[str, str, str | None], Any] | None = None   # Garmins.vap, branché par serveur.py
     _sans_profil: set[str] = set()   # sorties sans profil exploitable, pour ne pas les redemander
+    _denivele_lu: set[str] = set()   # sorties au profil déjà gardé dont le fichier a été relu pour le dénivelé
     PROFILS_PAR_IMPORT = 6   # fichiers FIT téléchargés au plus par import (Polar limite les requêtes)
 
     def _profils(self, uid: str, jeton: str, activites: list[dict[str, Any]]) -> int:
@@ -260,7 +261,10 @@ class Polars:
             if faits >= self.PROFILS_PAR_IMPORT:
                 break
             ident = str(a["id"]).removeprefix("polar-")
-            if a["id"] in self._sans_profil or self.base.lire_serie(uid, a["id"]):
+            if a["id"] in self._sans_profil:
+                continue
+            deja = bool(self.base.lire_serie(uid, a["id"]))
+            if deja and (a.get("denivele_m") is not None or a["id"] in self._denivele_lu):
                 continue
             r = requests.request("GET", f"{API}/exercises/{ident}/fit", timeout=30,
                              headers={"Authorization": f"Bearer {jeton}", "Accept": "*/*"})
@@ -270,10 +274,13 @@ class Polars:
             if not details:  # sortie sans GPS ni altitude (piscine, salle) : on ne redemande pas
                 self._sans_profil.add(a["id"])
                 continue
-            self.base.ecrire_serie(uid, a["id"], gzip.compress(json.dumps(details, separators=(",", ":")).encode()))
             denivele = resumer(lu)["denivele_m"]
             if a.get("denivele_m") is None and denivele:
                 self.base.completer_activite(uid, a["id"], {"denivele_m": round(denivele)})
+            if deja:  # profil déjà gardé : seul le dénivelé manquait
+                self._denivele_lu.add(a["id"])
+                continue
+            self.base.ecrire_serie(uid, a["id"], gzip.compress(json.dumps(details, separators=(",", ":")).encode()))
             if self.analyser and a["sport"] in ("course", "trail", "velo"):  # VAP et analyse par terrain, depuis ce profil
                 self.analyser(uid, a["id"], "velo" if a["sport"] == "velo" else None)
         return faits
@@ -319,8 +326,9 @@ class Polars:
             # (l'app ne redemande que les derniers jours : les sorties plus anciennes l'attendraient sinon)
             try:
                 jours = sorted(a["jour"] for a in converties)
-                presentes = {e.get("id") for e in self.base.lire_activites(uid, jours[0], jours[-1])}
-                bilan["profils"] = self._profils(uid, jeton, [a for a in converties if a["id"] in presentes])
+                presentes = {e.get("id"): e for e in self.base.lire_activites(uid, jours[0], jours[-1])}
+                bilan["profils"] = self._profils(uid, jeton, [{**a, "denivele_m": presentes[a["id"]].get("denivele_m")}
+                                                             for a in converties if a["id"] in presentes])
             except Exception as e:  # le profil détaillé ne doit jamais bloquer l'import
                 bilan["erreur_profils"] = type(e).__name__
         self.base.noter_import_polar(uid, bilan)

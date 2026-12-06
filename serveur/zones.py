@@ -17,9 +17,14 @@ d'après l'histogramme cardiaque de chaque sortie (terrains.py, champ fc.h) ; à
 sur les meilleurs efforts (puissance.py) remplace la puissance au seuil 2.
 
 5 zones : récupération, endurance (jusqu'au seuil 1), tempo, seuil (autour du seuil 2), VO2max.
+
+Zones d'allure (course + trail), indépendantes du cardio, pour qui ne s'y fie pas : niveau (VDOT de Daniels)
+de la meilleure sortie de course plate des 12 derniers mois, puis allures aux seuils et aux bornes des zones
+en fraction de ce VDOT (allures_course()). L'athlète choisit sa référence (manuel.pied.reference = fc | allure).
 Fonctions pures, sans accès réseau.
 """
 
+import math
 from datetime import date, timedelta
 from typing import Any
 
@@ -35,6 +40,67 @@ JOURS_DROITE = 120        # fenêtre pour la droite FC → puissance ou vitesse
 CORRELATION_MIN_S1 = 0.3
 PART_MAX_S1 = 0.93
 CV_MAX = {"pied": 0.25, "velo": 0.2}  # régularité exigée pour la dérive (écart type / moyenne des blocs de 5 min)
+
+
+# ---------- Zones d'allure (Daniels) ----------
+
+# Fractions du VDOT : seuil 1 ≈ allure marathon, seuil 2 ≈ allure seuil (T) de Daniels ;
+# bornes des 5 zones : [Z1/Z2, seuil 1, Z3/Z4, Z4/Z5]
+FRACTION_S1, FRACTION_S2 = 0.76, 0.85
+FRACTIONS_ZONES = (0.62, FRACTION_S1, 0.82, 0.90)
+JOURS_ALLURES = 365
+DPLUS_MAX_KM = 10        # m de D+ par km : au-delà, la sortie n'est pas plate
+
+
+def vdot(distance_m: float, duree_s: float) -> float | None:
+    """Niveau (VDOT) de Daniels et Gilbert d'après une course : VO2 de l'allure ÷ part du VO2max tenable sur cette durée."""
+    if distance_m <= 0 or duree_s <= 0:
+        return None
+    t = duree_s / 60
+    v = distance_m / t   # m/min
+    vo2 = -4.60 + 0.182258 * v + 0.000104 * v * v
+    part = 0.8 + 0.1894393 * math.exp(-0.012778 * t) + 0.2989558 * math.exp(-0.1932605 * t)
+    return vo2 / part
+
+
+def vitesse_vdot(niveau: float, fraction: float) -> float:
+    """Vitesse (m/s) dont le coût en oxygène vaut fraction × VDOT."""
+    c = 4.60 + fraction * niveau
+    v = (-0.182258 + math.sqrt(0.182258 ** 2 + 4 * 0.000104 * c)) / (2 * 0.000104)
+    return v / 60
+
+
+def allures_course(activites: list[dict[str, Any]], aujourdhui: date, exclues: set[str] | frozenset[str] = frozenset()
+                   ) -> dict[str, Any] | None:
+    """Seuils et zones en allure (vitesse m/s), d'après la meilleure sortie de course plate des 12 derniers mois.
+    exclues : sorties que l'athlète a exclues des records d'allure (erreur GPS…)."""
+    depuis = (aujourdhui - timedelta(days=JOURS_ALLURES)).isoformat()
+    candidates = []
+    for a in activites:
+        d, t, dp = _nombre(a.get("distance_km")), _nombre(a.get("duree_min")), _nombre(a.get("denivele_m"))
+        if (a.get("sport") != "course" or a.get("id") in exclues or (a.get("jour") or "") < depuis or a.get("type") in TYPES_INTERIEUR
+                or not d or not t or dp is None or d < 3 or not 12 <= t <= 240 or dp / d > DPLUS_MAX_KM):
+            continue
+        n = vdot(d * 1000, t * 60)
+        if n and 20 < n < 85:
+            candidates.append((n, a))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda c: -c[0])
+    niveau, ref = candidates[0]
+    bornes = [vitesse_vdot(niveau, f) for f in FRACTIONS_ZONES]
+    zones = [{"zone": k + 1, "nom": nom, "vitesse": [_borne(bornes[k - 1]) if k > 0 else None,
+                                                        _borne(bornes[k]) if k < 4 else None]}
+             for k, nom in enumerate(NOMS_ZONES)]
+    return {"vdot": round(niveau, 1),
+            "reference": {"id": ref.get("id"), "jour": ref.get("jour"), "nom": ref.get("nom"),
+                          "distance_km": ref.get("distance_km"), "duree_min": ref.get("duree_min")},
+            "seuil1": {"vitesse": _borne(vitesse_vdot(niveau, FRACTION_S1))},
+            "seuil2": {"vitesse": _borne(vitesse_vdot(niveau, FRACTION_S2))},
+            "zones": zones, "sorties": len(candidates),
+            "methode": f"niveau (VDOT de Daniels) de la meilleure sortie plate des 12 derniers mois, parmi {len(candidates)}",
+            # une sortie d'entraînement n'est pas toujours courue à fond : le niveau peut être sous-estimé
+            "confiance": "moyenne" if len(candidates) >= 5 else "faible"}
 
 
 def famille_de(sport: str | None) -> str | None:
@@ -183,7 +249,8 @@ def _borne(valeur: float | None) -> float | None:
 
 
 def calculer(activites: list[dict[str, Any]], aujourdhui: date, manuel: dict[str, Any] | None = None,
-             dfa: dict[str, Any] | None = None, fc_repos: float | None = None) -> dict[str, Any]:
+             dfa: dict[str, Any] | None = None, fc_repos: float | None = None,
+             exclues: set[str] | frozenset[str] = frozenset()) -> dict[str, Any]:
     """Seuils et zones de chaque famille. activites : avec terrains (complet) et fc_max."""
     manuel = manuel or {}
     resultat: dict[str, Any] = {"date": aujourdhui.isoformat()}
@@ -201,8 +268,12 @@ def calculer(activites: list[dict[str, Any]], aujourdhui: date, manuel: dict[str
         s2 = seuil2(analysees, fm["valeur"] if fm else None)
         if _nombre(m.get("fc_s2")):
             s2 = {"fc": round(float(m["fc_s2"])), "methode": "saisi par l'athlète", "confiance": "saisie"}
+        allures = allures_course(lignes, aujourdhui, exclues) if famille == "pied" else None
+        reference = {"reference": "allure" if m.get("reference") == "allure" else "fc"} if famille == "pied" else {}
+        if allures:
+            reference["allures"] = allures
         if not s2:
-            resultat[famille] = {"fc_max": fm, "sorties_analysees": len(analysees),
+            resultat[famille] = {"fc_max": fm, "sorties_analysees": len(analysees), **reference,
                                  "manque": "Pas assez de sorties analysées avec la fréquence cardiaque."}
             continue
         s1 = seuil1_derive(analysees, famille, s2["fc"])
@@ -256,7 +327,7 @@ def calculer(activites: list[dict[str, Any]], aujourdhui: date, manuel: dict[str
                 z[nom] = [_borne(convertir(bas, v)) if bas else None, _borne(convertir(bornes_fc[k], v)) if k < 4 else None]
             zones.append(z)
         resultat[famille] = {"fc_max": fm, "seuil1": s1, "seuil2": s2, "zones": zones,
-                             "bornes_fc": bornes_fc, "sorties_analysees": len(analysees)}
+                             "bornes_fc": bornes_fc, "sorties_analysees": len(analysees), **reference}
     return resultat
 
 

@@ -18,6 +18,7 @@ adresse de retour = <serveur>/polar/retour).
 
 import asyncio
 import base64
+import gzip
 import hashlib
 import hmac
 import json
@@ -25,7 +26,7 @@ import os
 import re
 import time
 from datetime import date, datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlencode
 
 import requests
@@ -244,6 +245,39 @@ class Polars:
         self._appel("PUT", adresse, jeton)  # validation de la transaction
         return sorties
 
+    analyser: Callable[[str, str, str | None], Any] | None = None   # Garmins.vap, branché par serveur.py
+    _sans_profil: set[str] = set()   # sorties sans profil exploitable, pour ne pas les redemander
+    PROFILS_PAR_IMPORT = 6   # fichiers FIT téléchargés au plus par import (Polar limite les requêtes)
+
+    def _profils(self, uid: str, jeton: str, activites: list[dict[str, Any]]) -> int:
+        """Profil point par point des sorties qui n'en ont pas encore, d'après leur fichier FIT
+        (GET /v3/exercises/{id}/fit), gardé comme celui d'un fichier importé : courbe, VAP, analyse par terrain.
+        Le dénivelé, absent du résumé Polar, est repris du fichier."""
+        from fichiers import lire_fit, resumer, vers_details  # fichiers importe polar : import ici
+
+        faits = 0
+        for a in sorted(activites, key=lambda a: str(a.get("debut") or a["jour"]), reverse=True):
+            if faits >= self.PROFILS_PAR_IMPORT:
+                break
+            ident = str(a["id"]).removeprefix("polar-")
+            if a["id"] in self._sans_profil or self.base.lire_serie(uid, a["id"]):
+                continue
+            r = requests.request("GET", f"{API}/exercises/{ident}/fit", timeout=30,
+                             headers={"Authorization": f"Bearer {jeton}", "Accept": "*/*"})
+            faits += 1
+            lu = lire_fit(r.content) if r.status_code == 200 and r.content else None
+            details = vers_details(lu, a["sport"] == "velo") if lu else None
+            if not details:  # sortie sans GPS ni altitude (piscine, salle) : on ne redemande pas
+                self._sans_profil.add(a["id"])
+                continue
+            self.base.ecrire_serie(uid, a["id"], gzip.compress(json.dumps(details, separators=(",", ":")).encode()))
+            denivele = resumer(lu)["denivele_m"]
+            if a.get("denivele_m") is None and denivele:
+                self.base.completer_activite(uid, a["id"], {"denivele_m": round(denivele)})
+            if self.analyser and a["sport"] in ("course", "trail", "velo"):  # VAP et analyse par terrain, depuis ce profil
+                self.analyser(uid, a["id"], "velo" if a["sport"] == "velo" else None)
+        return faits
+
     def importer(self, uid: str, debut: date, fin: date) -> dict[str, Any]:
         """Copie dans la table activites les sorties Polar entre deux dates incluses. Lit la liste des 30 derniers
         jours, et à défaut le flux par transactions (certains comptes n'ont rien dans la liste). Renvoie le bilan."""
@@ -280,6 +314,10 @@ class Polars:
                      sports=sorted({str(e.get("detailed-sport-info") or e.get("sport") or "") for e in recues})[:10])
         if activites:
             self.base.ecrire_activites(uid, activites)
+            try:
+                bilan["profils"] = self._profils(uid, jeton, activites)
+            except Exception as e:  # le profil détaillé ne doit jamais bloquer l'import
+                bilan["erreur_profils"] = type(e).__name__
         self.base.noter_import_polar(uid, bilan)
         print(f"Polar (importer) : {bilan}", flush=True)
         return bilan

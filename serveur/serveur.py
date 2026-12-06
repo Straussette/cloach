@@ -80,6 +80,7 @@ garmins = Garmins(base, ORIGINES_APP)
 URL_APP = os.environ.get("URL_APP", "https://cloach.pstrauss.org/").strip()
 stravas = Stravas(base, ORIGINES_APP, CLE_SIGNATURE, URL_PUBLIQUE, URL_APP)
 polars = Polars(base, ORIGINES_APP, CLE_SIGNATURE, URL_PUBLIQUE, URL_APP)
+polars.analyser = garmins.vap  # sorties Polar analysées dès que leur profil arrive
 fichiers = Fichiers(base, ORIGINES_APP)
 intervals = Intervals(base, ORIGINES_APP)
 acces = Acces(CLE_SIGNATURE, URL_PUBLIQUE, base.verifier_compte)

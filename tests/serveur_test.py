@@ -174,10 +174,24 @@ class _BasePolar:
         self.ecrites = lignes
     def noter_import_polar(self, uid, bilan):
         self.bilan = bilan
+    series, completees = {}, {}
+    def lire_serie(self, uid, ident):
+        return self.series.get(ident)
+    def ecrire_serie(self, uid, ident, contenu):
+        self.series[ident] = contenu
+    def completer_activite(self, uid, ident, champs):
+        self.completees[ident] = champs
 _T = polar.API + "/users/42/exercise-transactions/7"
 _appels = []
+import gzip  # noqa: E402
+from pathlib import Path  # noqa: E402
+_FIT = (Path(__file__).parent / "fichiers" / "course.fit").read_bytes()
 def _faux_request(methode, url, **_):
     _appels.append((methode, url))
+    if url.endswith("/fit"):
+        r = _ReponsePolar(200 if url.endswith("/1/fit") else 404)
+        r.content = _FIT if url.endswith("/1/fit") else b""
+        return r
     if url == polar.API + "/exercises":
         return _ReponsePolar(200, [])
     if methode == "POST":
@@ -202,6 +216,8 @@ verifier("Polar : liste vide → transactions lues et validées", ("PUT", _T) in
 verifier("Polar : bilan (reçues, gardées, hors période)", _bilan["recues"] == 2 and _bilan["gardees"] == 1
          and _bilan["hors_periode"] == 1 and _base.bilan is _bilan)
 verifier("Polar : natation importée", [a["sport"] for a in _base.ecrites] == ["natation"])
+verifier("Polar : profil détaillé tiré du fichier FIT de la sortie", _bilan.get("profils") == 1 and "polar-1" in _base.series
+         and json.loads(gzip.decompress(_base.series["polar-1"]))["activityDetailMetrics"])
 verifier("Polar : routes /polar/* déclarées", any("/polar/" in getattr(r, "path", "") for r in serveur.mcp._custom_starlette_routes)
          if hasattr(serveur.mcp, "_custom_starlette_routes") else True)
 

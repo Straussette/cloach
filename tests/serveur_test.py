@@ -42,7 +42,7 @@ def seance(jour: date, duree: int, intensite: str, sport: str = "course") -> dic
 outils = {t.name: t for t in asyncio.run(serveur.mcp.list_tools())}
 for nom in ("contexte_du_jour", "enregistrer_plan", "avis_seance", "avis_du_jour", "calendrier", "ajouter_evenement",
             "supprimer_evenement", "enregistrer_cycle", "noter_memoire", "methode", "seances_types", "courbe_activite",
-            "structurer_seance", "envoyer_seance_garmin", "mes_zones", "importer_archive"):
+            "structurer_seance", "envoyer_seance_garmin", "mes_zones", "importer_archive", "importer_polar"):
     verifier(f"outil {nom} présent", nom in outils)
 verifier("toutes les descriptions d'outils sont remplies", all(t.description for t in outils.values()))
 verifier("consignes du coach non vides", len(serveur.CONSIGNES) > 1000)

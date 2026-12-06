@@ -1132,6 +1132,27 @@ async def analyser_historique(ordre: Literal["etat", "lancer", "arreter"] = "eta
 
 
 @mcp.tool()
+async def importer_polar(pour: str, jours: int = Field(default=30, ge=1, le=30)) -> dict[str, Any]:
+    """Relance l'import Polar d'un utilisateur (ses sorties des derniers jours, avec le profil détaillé de celles qui
+    n'en ont pas, puis VAP et analyse par terrain), comme quand il ouvre l'app. Réservé aux administrateurs de
+    Cloach, avec l'accord de l'utilisateur (pour : son e-mail). Renvoie le bilan de l'import."""
+    uid = _uid()
+    if not await anyio.to_thread.run_sync(base.est_admin, uid):
+        raise ToolError("Réservé aux administrateurs de Cloach : l'utilisateur récupère ses sorties en ouvrant l'app.")
+    cible = await anyio.to_thread.run_sync(base.uid_par_email, pour)
+    if not cible:
+        raise ToolError(f"Aucun compte Cloach pour {pour}.")
+    if not await anyio.to_thread.run_sync(base.lire_jetons_polar, cible):
+        raise ToolError("Polar n'est pas branché sur ce compte.")
+    print(f"Administrateur {uid} : import Polar pour {cible}", flush=True)
+    fin = date.today()
+    try:
+        return await anyio.to_thread.run_sync(polars.importer, cible, fin - timedelta(days=jours), fin)
+    except RuntimeError as e:
+        raise ToolError(str(e)) from e
+
+
+@mcp.tool()
 async def importer_archive(pour: str, lien: str | None = None) -> dict[str, Any]:
     """Importe dans le compte d'un utilisateur l'archive de ses sorties qu'il a confiée (export Polar
     « Télécharger mes données », export Strava, zip de fichiers FIT, GPX ou TCX), depuis un lien de partage

@@ -72,6 +72,7 @@ const ETAT = {
   analyse: { date: jour(-2), texte: 'Analyse de test.' },
 };
 
+const RENVOIS = [];
 const REPARTITION = {
   semaines: [0, 1, 2, 3].map((k) => ({ debut: decale(lundi, -7 * k), secondes: [1800, 9000, 1200, 900, 300], sorties: 4 })),
   total: [7200, 36000, 4800, 3600, 1200], sans_detail: 2,
@@ -117,6 +118,9 @@ async function ouvrir(navigateur, base, { theme = 'light', etat = ETAT, session 
     if (u.includes('/rest/v1/donnees')) return r.fulfill({ json: r.request().method() === 'GET' && etat ? [{ data: etat }] : [] });
     if (u.includes('/rest/v1/activites')) return r.fulfill({ json: etat ? (activites || ACTIVITES) : [] });
     if (u.includes('/rest/v1/')) return r.fulfill({ json: [] });
+    // Connexion par mot de passe : adresse pas encore confirmée (réponse de Supabase Auth) ; renvoi de l'e-mail noté
+    if (u.includes('/auth/v1/token?grant_type=password')) return r.fulfill({ status: 400, json: { code: 400, error_code: 'email_not_confirmed', msg: 'Email not confirmed' } });
+    if (u.includes('/auth/v1/resend')) { RENVOIS.push(JSON.parse(r.request().postData() || '{}')); return r.fulfill({ json: {} }); }
     if (u.includes('/auth/v1/')) return r.fulfill({ json: {} });
     // Réponses du serveur dans leur vraie forme (voir zones.repartition(), garmin.py)
     if (u.includes('/garmin/repartition')) return r.fulfill({ json: REPARTITION });
@@ -343,6 +347,13 @@ async function casParticuliers(navigateur, base) {
   await cas('déconnecté', { etat: null, session: false }, async ({ page, attendu, onglet, liensClaude, largeur }) => {
     for (const o of ['plan', 'stats', 'profil']) { await onglet(o); await largeur(o); }
     await attendu('formulaire de connexion', page.$('#blocCompte input[type="password"], #blocCompte input[type="email"]'));
+    await attendu('pas de renvoi proposé d\'emblée', page.$eval('#renvoiConfirmation', (e) => e.hidden));
+    await page.fill('#c-email', 'nouveau@exemple.fr'); await page.fill('#c-mdp', 'motdepasse1');
+    await page.click('#formCompte button[type="submit"]'); await page.waitForTimeout(400);
+    await attendu('adresse non confirmée : renvoi de l\'e-mail proposé', page.$eval('#renvoiConfirmation', (e) => !e.hidden));
+    await page.click('#btnRenvoi'); await page.waitForTimeout(400);
+    await attendu('e-mail de confirmation renvoyé à la bonne adresse', Promise.resolve(RENVOIS.some((c) => c.type === 'signup' && c.email === 'nouveau@exemple.fr')));
+    await attendu('message après renvoi', page.$eval('#statutCompte', (e) => e.textContent.includes('indésirables')));
     await liensClaude('body');
   });
 

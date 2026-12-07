@@ -387,7 +387,9 @@ with zipfile.ZipFile(${JSON.stringify(archive)}, 'w') as z:
 `]);
     ENVOIS_FICHIERS.length = 0;
     await page.setInputFiles('#choixFichiers', archive);
-    await page.waitForFunction(() => /importée|Échec/.test(document.querySelector('#statutFichiers').textContent), null, { timeout: 8000 }).catch(() => {});
+    // Attente généreuse : la machine de GitHub, plus lente, dépassait parfois 8 s pour lire et découper l'archive
+    await page.waitForFunction(() => /importée|Échec/.test(document.querySelector('#statutFichiers').textContent), null, { timeout: 30000 }).catch(() => {});
+    for (let i = 0; i < 50 && !ENVOIS_FICHIERS.some((e) => /^paquet-/.test(e.nom || '')); i++) await page.waitForTimeout(200);
     const paquets = ENVOIS_FICHIERS.filter((e) => /^paquet-/.test(e.nom || ''));
     fs.writeFileSync(path.join(dossier, 'envoi.b64'), paquets[0]?.contenu || '');
     let relu = '';

@@ -73,6 +73,7 @@ const ETAT = {
 };
 
 const RENVOIS = [];
+const ATTENTE_MAX = 6000; // ms, voir attendu()
 const REPARTITION = {
   semaines: [0, 1, 2, 3].map((k) => ({ debut: decale(lundi, -7 * k), secondes: [1800, 9000, 1200, 900, 300], sorties: 4 })),
   total: [7200, 36000, 4800, 3600, 1200], sans_detail: 2,
@@ -109,6 +110,11 @@ function serveur() {
 async function ouvrir(navigateur, base, { theme = 'light', etat = ETAT, session = true, local = {}, activites = null, polar = { configure: true, connecte: false }, adresse = '/index.html' } = {}) {
   const erreurs = [], verifs = [];
   const page = await navigateur.newPage({ viewport: { width: 390, height: 844 }, colorScheme: theme });
+  // CLOACH_LENTEUR=4 : processeur ralenti 4 fois, pour vérifier que les tests tiennent sur une machine lente comme celle de GitHub
+  if (Number(process.env.CLOACH_LENTEUR) > 1) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.CLOACH_LENTEUR) });
+  }
   page.on('pageerror', (e) => erreurs.push(`erreur JS : ${e.message}${process.env.PILE ? '\n' + e.stack : ''}`));
   page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) erreurs.push(`console.error : ${m.text()}`); });
   page.on('dialog', (d) => d.accept(d.type() === 'prompt' ? 'SUPPRIMER' : undefined));
@@ -152,9 +158,15 @@ async function ouvrir(navigateur, base, { theme = 'light', etat = ETAT, session 
   await page.waitForTimeout(1500);
 
   const nom = (n) => `${theme} : ${n}`;
+  // Une vérification donnée sous forme de fonction est relue jusqu'à ATTENTE_MAX ms : sur une machine lente (GitHub),
+  // l'affichage peut arriver après la pause fixe qui précède, et un seul coup d'œil faisait échouer le test à tort
   const attendu = async (n, condition) => {
-    let ok = false;
-    try { ok = await condition; } catch { ok = false; }
+    const lire = async () => { try { return !!(await (typeof condition === 'function' ? condition() : condition)); } catch { return false; } };
+    let ok = await lire();
+    for (const fin = Date.now() + ATTENTE_MAX; !ok && typeof condition === 'function' && Date.now() < fin;) {
+      await new Promise((r) => setTimeout(r, 150));
+      ok = await lire();
+    }
     if (!ok) verifs.push(nom(n));
   };
   const liensClaude = async (ou) => {
@@ -180,21 +192,21 @@ async function parcoursComplet(navigateur, base, theme) {
   const { page, attendu, liensClaude, lienVersClaude, largeur, onglet } = t;
   try {
     // Calendrier
-    await attendu('bandeau de 7 jours', page.$$eval('#bandeau button', (b) => b.length === 7));
-    await attendu('détail du jour', page.$eval('#carteJour', (e) => e.textContent.length > 20));
-    await attendu('repère du calendrier (Cross) dans le jour', page.$eval('#carteJour', (e) => e.textContent.includes('Cross')));
+    await attendu('bandeau de 7 jours', () => page.$$eval('#bandeau button', (b) => b.length === 7));
+    await attendu('détail du jour', () => page.$eval('#carteJour', (e) => e.textContent.length > 20));
+    await attendu('repère du calendrier (Cross) dans le jour', () => page.$eval('#carteJour', (e) => e.textContent.includes('Cross')));
     const demande = await page.$('#carteJour .demande-avis summary');
     if (demande) {
       await demande.click();
       await page.fill('#carteJour .demande-avis textarea', 'Question test');
-      await attendu('question en plus dans le lien de l\'avis', page.$eval('#carteJour .demande-avis [data-question-avis]', (a) => decodeURIComponent(a.href).includes('Question test')));
-      await attendu('question de l\'avis courte (sans consignes ni identifiants)', page.$eval('#carteJour .demande-avis [data-question-avis]', (a) => {
+      await attendu('question en plus dans le lien de l\'avis', () => page.$eval('#carteJour .demande-avis [data-question-avis]', (a) => decodeURIComponent(a.href).includes('Question test')));
+      await attendu('question de l\'avis courte (sans consignes ni identifiants)', () => page.$eval('#carteJour .demande-avis [data-question-avis]', (a) => {
         const q = decodeURIComponent(a.href);
         return q.length < 400 && !/contexte_du_jour|courbe_activite|\d{6,}/.test(q.replace(/^https:\/\/claude\.ai\/new\?q=/, ''));
       }));
       await page.evaluate(() => { window.open = () => null; document.querySelector('#carteJour .demande-avis [data-question-avis]').addEventListener('click', (e) => e.preventDefault(), { once: true }); });
       await page.click('#carteJour .demande-avis [data-question-avis]'); await page.waitForTimeout(400);
-      await attendu('demande d\'avis enregistrée pour Claude (activité, question)', page.evaluate(() => etat.demandeCoach?.type === 'avis_seance' && !!etat.demandeCoach.activite && etat.demandeCoach.question === 'Question test'));
+      await attendu('demande d\'avis enregistrée pour Claude (activité, question)', () => page.evaluate(() => etat.demandeCoach?.type === 'avis_seance' && !!etat.demandeCoach.activite && etat.demandeCoach.question === 'Question test'));
     } else t.verifs.push(t.nom('pas de « Demander l\'avis du coach » sous la sortie du jour'));
     await liensClaude('[data-vue="jour"]');
     await largeur('Calendrier');
@@ -205,36 +217,36 @@ async function parcoursComplet(navigateur, base, theme) {
     const btnSeance = page.locator('[data-vue="jour"] [data-seance]').first();
     if (await btnSeance.count()) {
       await btnSeance.click(); await page.waitForTimeout(400);
-      await attendu('fenêtre « Séance faite » ouverte', page.$eval('#dlgSeance', (d) => d.open));
+      await attendu('fenêtre « Séance faite » ouverte', () => page.$eval('#dlgSeance', (d) => d.open));
       await page.fill('#s-commentaire', 'Commentaire test');
       await page.click('#btnSeanceValider'); await page.waitForTimeout(500);
-      await attendu('fenêtre « Séance faite » refermée après validation', page.$eval('#dlgSeance', (d) => !d.open));
+      await attendu('fenêtre « Séance faite » refermée après validation', () => page.$eval('#dlgSeance', (d) => !d.open));
     } else t.verifs.push(t.nom('aucun bouton d\'état de séance dans le Calendrier'));
 
     // Fenêtre « Ajouter une séance sans montre » (journal), puis enregistrement
     const avant = await page.evaluate(() => etat.journal.length);
     await page.click('#btnAjoutJournal'); await page.waitForTimeout(300);
-    await attendu('fenêtre du journal ouverte', page.$eval('#dlgJournal', (d) => d.open));
+    await attendu('fenêtre du journal ouverte', () => page.$eval('#dlgJournal', (d) => d.open));
     await page.fill('#j-duree', '35');
     await page.fill('#j-notes', 'Séance sans montre');
     await page.click('#formJournal button[type="submit"]'); await page.waitForTimeout(500);
-    await attendu('séance sans montre ajoutée au journal', page.evaluate((n) => etat.journal.length === n + 1, avant));
-    await attendu('fenêtre du journal refermée', page.$eval('#dlgJournal', (d) => !d.open));
+    await attendu('séance sans montre ajoutée au journal', () => page.evaluate((n) => etat.journal.length === n + 1, avant));
+    await attendu('fenêtre du journal refermée', () => page.$eval('#dlgJournal', (d) => !d.open));
 
     // Plan
     await onglet('plan');
-    await attendu('en-tête du plan', page.$eval('#enTetePlan', (e) => e.textContent.includes('Mon plan')));
-    await attendu('bande du cycle', page.$('#enTetePlan .bande-cycle'));
-    await attendu('séances de la semaine', page.$$eval('#semaines .seance', (s) => s.length > 0));
-    await attendu('bouton « réajuster » avec un lien vers Claude', lienVersClaude('#btnPlan'));
-    await attendu('questions des boutons courtes (sans consignes)', page.evaluate(() => Object.keys(QUESTIONS).every((k) => {
+    await attendu('en-tête du plan', () => page.$eval('#enTetePlan', (e) => e.textContent.includes('Mon plan')));
+    await attendu('bande du cycle', () => page.$('#enTetePlan .bande-cycle'));
+    await attendu('séances de la semaine', () => page.$$eval('#semaines .seance', (s) => s.length > 0));
+    await attendu('bouton « réajuster » avec un lien vers Claude', () => lienVersClaude('#btnPlan'));
+    await attendu('questions des boutons courtes (sans consignes)', () => page.evaluate(() => Object.keys(QUESTIONS).every((k) => {
       const q = QUESTIONS[k](); return q.length < 200 && !/contexte_du_jour|enregistre|_/.test(q);
     })));
     await page.fill('#demandePlan', 'plus de vélo');
-    await attendu('demande facultative ajoutée au lien du plan', page.$eval('#btnPlan', (a) => decodeURIComponent(a.href).includes('plus de vélo')));
+    await attendu('demande facultative ajoutée au lien du plan', () => page.$eval('#btnPlan', (a) => decodeURIComponent(a.href).includes('plus de vélo')));
     await page.evaluate(() => document.querySelector('#btnPlan').addEventListener('click', (e) => e.preventDefault(), { once: true }));
     await page.click('#btnPlan'); await page.waitForTimeout(400);
-    await attendu('demande de plan enregistrée pour Claude (type et précision)', page.evaluate(() => etat.demandeCoach?.type === 'plan' && etat.demandeCoach.question === 'plus de vélo'));
+    await attendu('demande de plan enregistrée pour Claude (type et précision)', () => page.evaluate(() => etat.demandeCoach?.type === 'plan' && etat.demandeCoach.question === 'plus de vélo'));
     const lignes = page.locator('#semaines .compacte');
     for (let i = 0; i < await lignes.count(); i++) { await lignes.nth(i).click().catch(() => {}); }
     const semaines = page.locator('[data-semaine-plan]');
@@ -244,16 +256,16 @@ async function parcoursComplet(navigateur, base, theme) {
 
     // Stats : ouvrir toutes les cartes repliables, puis changer de période et de sport
     await onglet('stats');
-    await attendu('tuiles des stats', page.$$eval('#tuiles > *', (t) => t.length >= 4));
+    await attendu('tuiles des stats', () => page.$$eval('#tuiles > *', (t) => t.length >= 4));
     const cartes = page.locator('[data-vue="stats"] details.repli:not([hidden]) > summary');
     for (let i = 0; i < await cartes.count(); i++) { await cartes.nth(i).click(); await page.waitForTimeout(250); }
     // Forme et fatigue : zoom sur 2 semaines (un point par jour, 14 marqueurs par courbe), puis retour à 6 mois
     if (await page.isVisible('#graphForme')) {
       await page.click('#periodeForme button:has-text("2 sem.")');
-      await attendu('forme sur 2 semaines', page.$$eval('#graphForme circle.point', (c) => c.length === 14));
+      await attendu('forme sur 2 semaines', () => page.$$eval('#graphForme circle.point', (c) => c.length === 14));
       await page.click('#periodeForme button:has-text("6 mois")');
-      await attendu('forme sur 6 mois sans marqueurs', page.$$eval('#graphForme circle.point', (c) => c.length === 0));
-    } else await attendu('carte forme visible', Promise.resolve(false));
+      await attendu('forme sur 6 mois sans marqueurs', () => page.$$eval('#graphForme circle.point', (c) => c.length === 0));
+    } else await attendu('carte forme visible', () => (false));
     const filtres = page.locator('#filtrePeriode button, #filtreSport button');
     for (let i = 0; i < await filtres.count(); i++) { await filtres.nth(i).click().catch(() => {}); await page.waitForTimeout(120); }
     await liensClaude('[data-vue="stats"]');
@@ -261,21 +273,21 @@ async function parcoursComplet(navigateur, base, theme) {
 
     // Profil : calendrier (ajout d'une indisponibilité, retrait), mémoire
     await onglet('profil');
-    await attendu('carte « Mon calendrier »', page.$eval('#evenements', (e) => e.textContent.includes('Semi')));
+    await attendu('carte « Mon calendrier »', () => page.$eval('#evenements', (e) => e.textContent.includes('Semi')));
     await page.click('#ajoutEvenement summary');
     await page.selectOption('#e-type', 'indispo');
     await page.fill('#e-nom', 'Déplacement test');
     await page.fill('#e-date', jour(10)); await page.fill('#e-fin', jour(12));
     await page.click('#formEvenement button[type="submit"]'); await page.waitForTimeout(400);
-    await attendu('indisponibilité ajoutée au calendrier', page.evaluate(() => etat.evenements.some((e) => e.nom === 'Déplacement test' && e.fin)));
+    await attendu('indisponibilité ajoutée au calendrier', () => page.evaluate(() => etat.evenements.some((e) => e.nom === 'Déplacement test' && e.fin)));
     await page.click('[data-retirer-evt="e2"]'); await page.waitForTimeout(400);
-    await attendu('événement retiré du calendrier', page.evaluate(() => !etat.evenements.some((e) => e.id === 'e2')));
-    await attendu('carte mémoire', page.$eval('#carteMemoire', (e) => !e.hidden));
-    await attendu('zones : choix des repères cardio / allure', page.$eval('#referenceZones', (e) => !e.hidden && e.textContent.includes('allure')));
+    await attendu('événement retiré du calendrier', () => page.evaluate(() => !etat.evenements.some((e) => e.id === 'e2')));
+    await attendu('carte mémoire', () => page.$eval('#carteMemoire', (e) => !e.hidden));
+    await attendu('zones : choix des repères cardio / allure', () => page.$eval('#referenceZones', (e) => !e.hidden && e.textContent.includes('allure')));
     await page.click('#referenceZones [data-cle="allure"]'); await page.waitForTimeout(500);
-    await attendu('zones d\'allure affichées (VDOT, allures aux seuils, 5 zones)', page.$eval('#zones', (e) => e.textContent.includes('VDOT')
+    await attendu('zones d\'allure affichées (VDOT, allures aux seuils, 5 zones)', () => page.$eval('#zones', (e) => e.textContent.includes('VDOT')
       && e.textContent.includes('/km') && e.querySelectorAll('tbody tr').length === 5));
-    await attendu('choix « allure » enregistré dans les corrections', page.evaluate(() => etat.zones?.manuel?.pied?.reference === 'allure'));
+    await attendu('choix « allure » enregistré dans les corrections', () => page.evaluate(() => etat.zones?.manuel?.pied?.reference === 'allure'));
     await liensClaude('[data-vue="profil"]');
     await largeur('Profil');
 
@@ -301,29 +313,29 @@ async function casParticuliers(navigateur, base) {
   // Plan qui se termine dans 2 jours
   const planCourt = { ...ETAT, plan: { ...ETAT.plan, semaines: [{ debut: jour(-12), seances: [seance('f1', jour(-1), 'course', 'Footing'), seance('f2', jour(2), 'trail', 'Sortie longue')] }] } };
   await cas('plan qui se termine', { etat: planCourt }, async ({ page, attendu, lienVersClaude, onglet, liensClaude }) => {
-    await attendu('relance « ton plan se termine » dans le Calendrier', page.$eval('#relanceJour', (e) => e.textContent.includes('se termine')));
-    await attendu('lien « Demander la suite » vers Claude', lienVersClaude('#relanceJour a'));
+    await attendu('relance « ton plan se termine » dans le Calendrier', () => page.$eval('#relanceJour', (e) => e.textContent.includes('se termine')));
+    await attendu('lien « Demander la suite » vers Claude', () => lienVersClaude('#relanceJour a'));
     await onglet('plan');
-    await attendu('relance dans l\'onglet Plan', page.$eval('#enTetePlan', (e) => e.textContent.includes('se termine')));
+    await attendu('relance dans l\'onglet Plan', () => page.$eval('#enTetePlan', (e) => e.textContent.includes('se termine')));
     await liensClaude('body');
   });
 
   // Plan terminé depuis 5 jours
   const planFini = { ...ETAT, plan: { ...ETAT.plan, semaines: [{ debut: jour(-20), seances: [seance('g1', jour(-5), 'course', 'Footing')] }] } };
   await cas('plan terminé', { etat: planFini }, async ({ page, attendu }) => {
-    await attendu('relance « ton plan est terminé »', page.$eval('#relanceJour', (e) => e.textContent.includes('terminé')));
+    await attendu('relance « ton plan est terminé »', () => page.$eval('#relanceJour', (e) => e.textContent.includes('terminé')));
   });
 
   // Plan long : pas de relance
   await cas('plan en cours', { etat: ETAT }, async ({ page, attendu }) => {
-    await attendu('pas de relance tant que le plan dure', page.$eval('#relanceJour', (e) => e.textContent.trim() === ''));
+    await attendu('pas de relance tant que le plan dure', () => page.$eval('#relanceJour', (e) => e.textContent.trim() === ''));
   });
 
   // Pas de plan, guide masqué : relance « premier plan »
   const sansPlan = { ...ETAT, plan: null, cycle: null };
   await cas('sans plan', { etat: sansPlan, local: { 'cloach-guide': JSON.stringify({ masque: true }) } }, async ({ page, attendu, lienVersClaude, onglet, liensClaude }) => {
-    await attendu('relance « premier plan » dans le Calendrier', page.$eval('#relanceJour', (e) => e.textContent.includes('premier plan')));
-    await attendu('lien « premier plan » vers Claude', lienVersClaude('#relanceJour a'));
+    await attendu('relance « premier plan » dans le Calendrier', () => page.$eval('#relanceJour', (e) => e.textContent.includes('premier plan')));
+    await attendu('lien « premier plan » vers Claude', () => lienVersClaude('#relanceJour a'));
     await onglet('plan');
     await liensClaude('body');
   });
@@ -332,28 +344,28 @@ async function casParticuliers(navigateur, base) {
   const sansCalendrier = { ...ETAT, evenements: [] };
   await cas('invitation au calendrier', { etat: sansCalendrier }, async ({ page, attendu, onglet }) => {
     await onglet('plan');
-    await attendu('invitation à remplir le calendrier', page.$('#enTetePlan .invitation-calendrier'));
+    await attendu('invitation à remplir le calendrier', () => page.$('#enTetePlan .invitation-calendrier'));
     await page.click('[data-masquer-invitation]'); await page.waitForTimeout(200);
-    await attendu('invitation masquée après ✕', page.$eval('#enTetePlan', (e) => !e.querySelector('.invitation-calendrier')));
+    await attendu('invitation masquée après ✕', () => page.$eval('#enTetePlan', (e) => !e.querySelector('.invitation-calendrier')));
     await page.evaluate(() => afficherPlan());
-    await attendu('invitation toujours masquée après réaffichage', page.$eval('#enTetePlan', (e) => !e.querySelector('.invitation-calendrier')));
+    await attendu('invitation toujours masquée après réaffichage', () => page.$eval('#enTetePlan', (e) => !e.querySelector('.invitation-calendrier')));
   });
   await cas('calendrier rempli', { etat: ETAT }, async ({ page, attendu, onglet }) => {
     await onglet('plan');
-    await attendu('pas d\'invitation quand le calendrier a des courses', page.$eval('#enTetePlan', (e) => !e.querySelector('.invitation-calendrier')));
+    await attendu('pas d\'invitation quand le calendrier a des courses', () => page.$eval('#enTetePlan', (e) => !e.querySelector('.invitation-calendrier')));
   });
 
   // Déconnecté : formulaire de connexion, aucun lien mort
   await cas('déconnecté', { etat: null, session: false }, async ({ page, attendu, onglet, liensClaude, largeur }) => {
     for (const o of ['plan', 'stats', 'profil']) { await onglet(o); await largeur(o); }
-    await attendu('formulaire de connexion', page.$('#blocCompte input[type="password"], #blocCompte input[type="email"]'));
-    await attendu('pas de renvoi proposé d\'emblée', page.$eval('#renvoiConfirmation', (e) => e.hidden));
+    await attendu('formulaire de connexion', () => page.$('#blocCompte input[type="password"], #blocCompte input[type="email"]'));
+    await attendu('pas de renvoi proposé d\'emblée', () => page.$eval('#renvoiConfirmation', (e) => e.hidden));
     await page.fill('#c-email', 'nouveau@exemple.fr'); await page.fill('#c-mdp', 'motdepasse1');
     await page.click('#formCompte button[type="submit"]'); await page.waitForTimeout(400);
-    await attendu('adresse non confirmée : renvoi de l\'e-mail proposé', page.$eval('#renvoiConfirmation', (e) => !e.hidden));
+    await attendu('adresse non confirmée : renvoi de l\'e-mail proposé', () => page.$eval('#renvoiConfirmation', (e) => !e.hidden));
     await page.click('#btnRenvoi'); await page.waitForTimeout(400);
-    await attendu('e-mail de confirmation renvoyé à la bonne adresse', Promise.resolve(RENVOIS.some((c) => c.type === 'signup' && c.email === 'nouveau@exemple.fr')));
-    await attendu('message après renvoi', page.$eval('#statutCompte', (e) => e.textContent.includes('indésirables')));
+    await attendu('e-mail de confirmation renvoyé à la bonne adresse', () => (RENVOIS.some((c) => c.type === 'signup' && c.email === 'nouveau@exemple.fr')));
+    await attendu('message après renvoi', () => page.$eval('#statutCompte', (e) => e.textContent.includes('indésirables')));
     await liensClaude('body');
   });
 
@@ -361,9 +373,9 @@ async function casParticuliers(navigateur, base) {
   const sansMontre = { ...ETAT, garmin: { connecte: false } };
   await cas('sans montre, Polar configuré', { etat: sansMontre }, async ({ page, attendu, onglet, verifs }) => {
     await onglet('profil');
-    await attendu('carte Polar avec « Brancher »', page.$eval('#cartePolar', (c) => !c.hidden && !!c.querySelector('[data-brancher-source="polar"]')));
-    await attendu('carte d\'import de fichiers visible sans montre', page.$eval('#carteFichiers', (c) => !c.hidden && c.textContent.includes('Strava')));
-    await attendu('carte intervals.icu visible sans montre', page.$eval('#carteIntervals', (c) => !c.hidden && !!c.querySelector('#formIntervals')));
+    await attendu('carte Polar avec « Brancher »', () => page.$eval('#cartePolar', (c) => !c.hidden && !!c.querySelector('[data-brancher-source="polar"]')));
+    await attendu('carte d\'import de fichiers visible sans montre', () => page.$eval('#carteFichiers', (c) => !c.hidden && c.textContent.includes('Strava')));
+    await attendu('carte intervals.icu visible sans montre', () => page.$eval('#carteIntervals', (c) => !c.hidden && !!c.querySelector('#formIntervals')));
     await page.setInputFiles('#choixFichiers', [{ name: 'sortie.fit', mimeType: 'application/octet-stream', buffer: Buffer.from('FIT') }]);
     await page.waitForTimeout(600);
     await page.waitForFunction(() => /importée|Échec/.test(document.querySelector('#statutFichiers').textContent), null, { timeout: 5000 }).catch(() => {});
@@ -412,31 +424,31 @@ print('ok')
   });
   await cas('sans montre, Polar pas configuré', { etat: sansMontre, polar: { configure: false, connecte: false } }, async ({ page, attendu, onglet }) => {
     await onglet('profil');
-    await attendu('carte Polar masquée', page.$eval('#cartePolar', (c) => c.hidden));
+    await attendu('carte Polar masquée', () => page.$eval('#cartePolar', (c) => c.hidden));
   });
   await cas('Garmin branché', { etat: ETAT }, async ({ page, attendu, onglet }) => {
     await onglet('profil');
-    await attendu('carte Polar masquée quand Garmin est branché', page.$eval('#cartePolar', (c) => c.hidden));
-    await attendu('import de fichiers jamais montré à un compte Garmin', page.$eval('#carteFichiers', (c) => c.hidden));
-    await attendu('intervals.icu jamais montré à un compte Garmin', page.$eval('#carteIntervals', (c) => c.hidden));
+    await attendu('carte Polar masquée quand Garmin est branché', () => page.$eval('#cartePolar', (c) => c.hidden));
+    await attendu('import de fichiers jamais montré à un compte Garmin', () => page.$eval('#carteFichiers', (c) => c.hidden));
+    await attendu('intervals.icu jamais montré à un compte Garmin', () => page.$eval('#carteIntervals', (c) => c.hidden));
   });
   const avecPolar = { ...ETAT, garmin: { connecte: false }, polar: { connecte: true, nom: 'Test Polar', dernierImport: jour(-1) } };
   await cas('Polar branché', { etat: avecPolar, polar: { configure: true, connecte: true, nom: 'Test Polar' } }, async ({ page, attendu, onglet, liensClaude }) => {
-    await attendu('« Mes dernières sorties » proposé avec Polar', page.$eval('#btnRecuperer', (b) => !b.hidden));
+    await attendu('« Mes dernières sorties » proposé avec Polar', () => page.$eval('#btnRecuperer', (b) => !b.hidden));
     await onglet('profil');
-    await attendu('carte Polar « branché »', page.$eval('#blocPolar', (b) => b.textContent.includes('branché') && b.textContent.includes('Test Polar')));
-    await attendu('import de fichiers présenté pour l\'historique Polar', page.$eval('#carteFichiers', (c) => !c.hidden && c.textContent.includes('historique Polar')));
-    await attendu('pas d\'alerte « historique Polar » quand des sorties sont là', page.$eval('#relanceJour', (e) => !e.querySelector('#relancePolar')));
-    await attendu('intervals.icu masqué quand Polar est branché', page.$eval('#carteIntervals', (c) => c.hidden));
+    await attendu('carte Polar « branché »', () => page.$eval('#blocPolar', (b) => b.textContent.includes('branché') && b.textContent.includes('Test Polar')));
+    await attendu('import de fichiers présenté pour l\'historique Polar', () => page.$eval('#carteFichiers', (c) => !c.hidden && c.textContent.includes('historique Polar')));
+    await attendu('pas d\'alerte « historique Polar » quand des sorties sont là', () => page.$eval('#relanceJour', (e) => !e.querySelector('#relancePolar')));
+    await attendu('intervals.icu masqué quand Polar est branché', () => page.$eval('#carteIntervals', (c) => c.hidden));
     await page.click('[data-importer-source="polar"]'); await page.waitForTimeout(500);
-    await attendu('récupération des 30 derniers jours Polar', page.$eval('#statutPolar', (s) => s.textContent.includes('3 sorties')));
+    await attendu('récupération des 30 derniers jours Polar', () => page.$eval('#statutPolar', (s) => s.textContent.includes('3 sorties')));
     await liensClaude('body');
   });
   await cas('retour de Polar', { etat: sansMontre, polar: { configure: true, connecte: true, nom: 'Test Polar' }, adresse: '/index.html#polar=ok' }, async ({ page, attendu }) => {
     await page.waitForTimeout(800);
-    await attendu('compte Polar noté branché après le retour', page.evaluate(() => etat.polar?.connecte === true && sourceActive() === 'polar'));
-    await attendu('sorties Polar récupérées après le retour', page.evaluate(() => !!etat.polar?.dernierImport));
-    await attendu('adresse nettoyée après le retour', page.evaluate(() => !location.hash));
+    await attendu('compte Polar noté branché après le retour', () => page.evaluate(() => etat.polar?.connecte === true && sourceActive() === 'polar'));
+    await attendu('sorties Polar récupérées après le retour', () => page.evaluate(() => !!etat.polar?.dernierImport));
+    await attendu('adresse nettoyée après le retour', () => page.evaluate(() => !location.hash));
   });
 
   // Séance validée « faite » avant que la montre n'envoie la sortie : la sortie s'y rattache (pas de double compte)
@@ -444,10 +456,10 @@ print('ok')
     plan: { ...ETAT.plan, semaines: [{ debut: jour(-6), seances: [seance('v1', jour(-2), 'velo', 'Sortie vélo', { etat: 'fait', ressenti: 4, commentaire: 'Bonnes jambes' })] }] } };
   await cas('séance faite avant la trace', { etat: faiteAvant }, async ({ page, attendu }) => {
     await page.waitForTimeout(500);
-    await attendu('sortie rattachée à la séance déjà validée', page.evaluate(() => toutesSeances()[0].activite === '1002' && toutesSeances()[0].etat === 'fait'));
-    await attendu('ressenti et commentaire reportés sur la sortie', page.evaluate(() => etat.commentaires['1002']?.notes === 'Bonnes jambes' && etat.commentaires['1002']?.ressenti === 4));
-    await attendu('avis du coach reporté sur la sortie', page.evaluate(() => etat.avisSeances['1002']?.texte === 'Avis avant la trace.' && !etat.avisSeances['seance:v1']));
-    await attendu('une seule icône ce jour-là dans la bande de la semaine', page.evaluate((j) => {
+    await attendu('sortie rattachée à la séance déjà validée', () => page.evaluate(() => toutesSeances()[0].activite === '1002' && toutesSeances()[0].etat === 'fait'));
+    await attendu('ressenti et commentaire reportés sur la sortie', () => page.evaluate(() => etat.commentaires['1002']?.notes === 'Bonnes jambes' && etat.commentaires['1002']?.ressenti === 4));
+    await attendu('avis du coach reporté sur la sortie', () => page.evaluate(() => etat.avisSeances['1002']?.texte === 'Avis avant la trace.' && !etat.avisSeances['seance:v1']));
+    await attendu('une seule icône ce jour-là dans la bande de la semaine', () => page.evaluate((j) => {
       const b = document.querySelector(`#bandeau [data-jour="${j}"] .icones`);
       return !b || [...b.textContent.trim()].filter((c) => c === '🚴').length <= 1;
     }, jour(-2)));
@@ -457,12 +469,12 @@ print('ok')
   const faiteAncienne = { ...ETAT, plan: { ...ETAT.plan, semaines: [{ debut: jour(-20), seances: [seance('v2', jour(-16), 'velo', 'Sortie vélo', { etat: 'fait' })] }] } };
   await cas('séance faite il y a 16 jours', { etat: faiteAncienne }, async ({ page, attendu }) => {
     await page.waitForTimeout(500);
-    await attendu('sortie rattachée à une séance validée il y a 16 jours', page.evaluate(() => toutesSeances()[0].activite === '1016'));
+    await attendu('sortie rattachée à une séance validée il y a 16 jours', () => page.evaluate(() => toutesSeances()[0].activite === '1016'));
   });
   // Bande de la semaine : une séance faite sans trace ne s'ajoute pas à une sortie du même sport (même avant le rattachement)
   await cas('bande sans double compte', { etat: faiteAncienne }, async ({ page, attendu }) => {
     await page.evaluate(() => { toutesSeances()[0].activite = undefined; jourChoisi = decaler(jourISO(), -16); afficherJour(); });
-    await attendu('une seule icône vélo le jour de la séance', page.evaluate((j) => {
+    await attendu('une seule icône vélo le jour de la séance', () => page.evaluate((j) => {
       const b = document.querySelector(`#bandeau [data-jour="${j}"] .icones`);
       return !!b && [...b.textContent].filter((c) => c === '🚴').length === 1;
     }, jour(-16)));
@@ -473,11 +485,11 @@ print('ok')
     seance('r1', jour(-5), 'renfo', 'Renfo', { etat: 'fait' }), seance('c1', jour(-4), 'course', 'Footing', { etat: 'fait' })] }] } };
   await cas('jours inversés', { etat: inverses }, async ({ page, attendu }) => {
     await page.waitForTimeout(500);
-    await attendu('course rattachée à la sortie de la veille, notée « faite le »', page.evaluate((j) => {
+    await attendu('course rattachée à la sortie de la veille, notée « faite le »', () => page.evaluate((j) => {
       const c = toutesSeances().find((x) => x.id === 'c1');
       return c.activite === '1005' && c.faiteLe === j;
     }, jour(-5)));
-    await attendu('pas d\'icône de course le jour prévu (la sortie est la veille)', page.evaluate((j) => {
+    await attendu('pas d\'icône de course le jour prévu (la sortie est la veille)', () => page.evaluate((j) => {
       jourChoisi = j; afficherJour();
       const b = document.querySelector(`#bandeau [data-jour="${j}"] .icones`);
       return !!b && !b.textContent.includes('🏃');
@@ -485,14 +497,14 @@ print('ok')
     // Le renfo fait le lendemain : « Faite le » dans la fenêtre
     await page.evaluate((j) => { jourChoisi = j; afficherJour(); }, jour(-5));
     await page.click('#carteJour [data-seance="r1"]'); await page.waitForTimeout(300);
-    await attendu('champ « Faite le » proposé', page.$eval('#s-jourLabel', (l) => !l.hidden));
+    await attendu('champ « Faite le » proposé', () => page.$eval('#s-jourLabel', (l) => !l.hidden));
     await page.fill('#s-jour', jour(-4));
     await page.dispatchEvent('#s-jour', 'change'); await page.waitForTimeout(300);
     const aucune = page.locator('#formSeance input[name="activite"][value=""]');
     if (await aucune.count()) await aucune.check();
     await page.click('#btnSeanceValider'); await page.waitForTimeout(500);
-    await attendu('renfo noté fait le lendemain', page.evaluate((j) => toutesSeances().find((x) => x.id === 'r1').faiteLe === j, jour(-4)));
-    await attendu('renfo affiché dans « Réalisé » le jour réel', page.evaluate((j) => {
+    await attendu('renfo noté fait le lendemain', () => page.evaluate((j) => toutesSeances().find((x) => x.id === 'r1').faiteLe === j, jour(-4)));
+    await attendu('renfo affiché dans « Réalisé » le jour réel', () => page.evaluate((j) => {
       jourChoisi = j; afficherJour();
       return document.querySelector('#carteJour').textContent.includes('Prévue');
     }, jour(-4)));
@@ -502,8 +514,8 @@ print('ok')
   const avisForme = { ...ETAT, avisSeances: { 1001: { date: jour(-1), texte: '**Dans ta préparation.** Semaine 1 <img src=x onerror=alert(1)>\n\n**Déroulé.**\n- **Intensité :** 78 % Z1\n- Départ propre' } } };
   await cas('avis mis en forme', { etat: avisForme }, async ({ page, attendu }) => {
     await page.evaluate((j) => { jourChoisi = j; afficherJour(); }, jour(-1));
-    await attendu('avis : intertitres en gras et liste', page.$eval('#carteJour .texte-coach', (t) => !!t.querySelector('p b') && t.querySelectorAll('ul li').length === 2));
-    await attendu('avis : HTML échappé', page.$eval('#carteJour .texte-coach', (t) => !t.querySelector('img') && t.textContent.includes('<img')));
+    await attendu('avis : intertitres en gras et liste', () => page.$eval('#carteJour .texte-coach', (t) => !!t.querySelector('p b') && t.querySelectorAll('ul li').length === 2));
+    await attendu('avis : HTML échappé', () => page.$eval('#carteJour .texte-coach', (t) => !t.querySelector('img') && t.textContent.includes('<img')));
   });
 
   // Mode aperçu (administrateurs) : compte fictif, aucune requête réelle, le vrai compte n'est pas touché
@@ -555,27 +567,27 @@ print('ok')
     await onglet('profil');
     await page.fill('#iv-athlete', 'i123456'); await page.fill('#iv-cle', 'abcdefghij1234567890');
     await page.click('#formIntervals button[type="submit"]'); await page.waitForTimeout(600);
-    await attendu('compte intervals.icu noté branché', page.evaluate(() => etat.intervals?.connecte === true && sourceActive() === 'intervals'));
-    await attendu('carte intervals.icu « branché »', page.$eval('#blocIntervals', (b) => b.textContent.includes('Test Intervals')));
-    await attendu('import de l\'historique proposé après le branchement', page.$eval('#dlgImport', (d) => d.open));
+    await attendu('compte intervals.icu noté branché', () => page.evaluate(() => etat.intervals?.connecte === true && sourceActive() === 'intervals'));
+    await attendu('carte intervals.icu « branché »', () => page.$eval('#blocIntervals', (b) => b.textContent.includes('Test Intervals')));
+    await attendu('import de l\'historique proposé après le branchement', () => page.$eval('#dlgImport', (d) => d.open));
     await page.evaluate(() => document.querySelector('#dlgImport').close());
-    await attendu('import de fichiers masqué avec intervals.icu', page.$eval('#carteFichiers', (c) => c.hidden));
+    await attendu('import de fichiers masqué avec intervals.icu', () => page.$eval('#carteFichiers', (c) => c.hidden));
     await page.evaluate(() => etapesGuide().find((e) => e.titre.startsWith('Importer')).actions[0][1]());
-    await attendu('« Bien démarrer » : l\'étape historique ouvre l\'import intervals.icu', page.$eval('#dlgImport', (d) => d.open));
+    await attendu('« Bien démarrer » : l\'étape historique ouvre l\'import intervals.icu', () => page.$eval('#dlgImport', (d) => d.open));
     await page.evaluate(() => document.querySelector('#dlgImport').close());
   });
 
   // Polar branché sans aucune sortie : Polar ne donne pas le passé, l'app explique et mène à l'import de fichiers
   await cas('Polar sans sortie', { etat: avecPolar, activites: [], polar: { configure: true, connecte: true, nom: 'Test Polar' } }, async ({ page, attendu }) => {
     await page.waitForTimeout(400);
-    await attendu('alerte « historique Polar » dans le Calendrier', page.$eval('#relanceJour', (e) => e.textContent.includes('après') && !!e.querySelector('[data-voir-fichiers]')));
+    await attendu('alerte « historique Polar » dans le Calendrier', () => page.$eval('#relanceJour', (e) => e.textContent.includes('après') && !!e.querySelector('[data-voir-fichiers]')));
     await page.click('[data-voir-fichiers]'); await page.waitForTimeout(500);
-    await attendu('le bouton mène à la carte d\'import, avec l\'export du compte Polar', page.$eval('#carteFichiers', (c) => !c.hidden && c.textContent.includes('Télécharger mes données') && !document.querySelector('#vueProfil, [data-vue="profil"]')?.hidden));
+    await attendu('le bouton mène à la carte d\'import, avec l\'export du compte Polar', () => page.$eval('#carteFichiers', (c) => !c.hidden && c.textContent.includes('Télécharger mes données') && !document.querySelector('#vueProfil, [data-vue="profil"]')?.hidden));
   });
 
   // Nouveau compte : connecté, rien sur le serveur : carte « Bien démarrer »
   await cas('nouveau compte', { etat: null }, async ({ page, attendu, onglet, liensClaude }) => {
-    await attendu('carte « Bien démarrer »', page.$eval('#carteGuide', (e) => !e.hidden));
+    await attendu('carte « Bien démarrer »', () => page.$eval('#carteGuide', (e) => !e.hidden));
     for (const o of ['plan', 'stats', 'profil', 'jour']) await onglet(o);
     await liensClaude('body');
   });

@@ -9,7 +9,7 @@ on:
 
 jobs:
   verifier:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # pas ubuntu-latest : Playwright 1.63 ne sait pas installer les dépendances de Chromium sur Ubuntu 26.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

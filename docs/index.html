@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icones/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icones/icone-192.png">
 <link rel="manifest" href="manifest.json">
-<meta name="app-version" content="2026-12-06.1">
+<meta name="app-version" content="2026-12-07.1">
 <title>Cloach</title>
 <style>
   /* ---------- Couleurs (clair / sombre) ---------- */
@@ -1047,7 +1047,7 @@ async function sbFetch(chemin, options = {}) {
 function messageAuth(e) {
   const messages = {
     invalid_credentials: 'E-mail ou mot de passe incorrect.',
-    email_not_confirmed: 'Confirme d\'abord ton adresse grâce à l\'e-mail reçu.',
+    email_not_confirmed: 'Confirme d\'abord ton adresse grâce à l\'e-mail reçu (regarde aussi dans les courriers indésirables).',
     user_already_exists: 'Un compte existe déjà avec cet e-mail : connecte-toi.',
     weak_password: 'Mot de passe trop faible (8 caractères minimum).',
     over_email_send_rate_limit: 'Trop d\'e-mails envoyés : réessaie dans une heure.',
@@ -1056,6 +1056,7 @@ function messageAuth(e) {
 }
 
 let modeCompte = 'connexion'; // connexion | inscription | oubli | nouveau
+let emailAConfirmer = ''; // adresse d'un compte juste créé, pour renvoyer l'e-mail de confirmation
 function afficherCompte(message = '', erreur = true) {
   const s = session();
   $('#btnCompte').textContent = s ? s.user.email : 'Se connecter';
@@ -1079,6 +1080,7 @@ function afficherCompte(message = '', erreur = true) {
       ${['inscription', 'nouveau'].includes(modeCompte) ? '<label>Retape le mot de passe<input type="password" id="c-mdp2" minlength="8" autocomplete="new-password" required></label>' : ''}
       ${modeCompte === 'inscription' ? '<p class="muted petit" style="margin:0">En créant un compte, tu acceptes <a href="confidentialite.html">la façon dont Cloach traite tes données</a>.</p>' : ''}
       <p class="statut" id="statutCompte"></p>
+      <div id="renvoiConfirmation" hidden><button class="btn discret" type="button" id="btnRenvoi">✉️ Renvoyer l'e-mail de confirmation</button></div>
       <button class="btn large" type="submit">${titres[modeCompte]}</button>
       <div class="rangee" style="justify-content:space-between">
         ${modeCompte === 'connexion'
@@ -1087,6 +1089,24 @@ function afficherCompte(message = '', erreur = true) {
       </div>
     </form>`;
   statut($('#statutCompte'), message, erreur);
+  // Adresse pas encore confirmée (e-mail perdu, parfois classé indésirable) : on peut le redemander
+  const proposerRenvoi = (email) => {
+    $('#renvoiConfirmation').hidden = !email;
+    $('#btnRenvoi').onclick = async () => {
+      $('#btnRenvoi').disabled = true;
+      try {
+        await sbFetch('/auth/v1/resend?redirect_to=' + encodeURIComponent(adresseApp()), {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'signup', email }),
+        });
+        statut($('#statutCompte'), `✓ E-mail renvoyé à ${email}. Regarde aussi dans les courriers indésirables (expéditeur cloach@envoi.pstrauss.org).`, false);
+      } catch (err) { statut($('#statutCompte'), messageAuth(err), true); }
+      $('#btnRenvoi').disabled = false;
+    };
+  };
+  if (emailAConfirmer && modeCompte === 'connexion') {
+    proposerRenvoi(emailAConfirmer);
+    if ($('#c-email')) $('#c-email').value = emailAConfirmer;
+  }
   for (const b of bloc.querySelectorAll('[data-mode]')) b.onclick = () => { modeCompte = b.dataset.mode; afficherCompte(); };
   $('#formCompte').onsubmit = async (e) => {
     e.preventDefault();
@@ -1108,7 +1128,8 @@ function afficherCompte(message = '', erreur = true) {
         const r = await sbFetch('/auth/v1/signup?redirect_to=' + encodeURIComponent(adresseApp()), json({ email, password: mdp }));
         modeCompte = 'connexion';
         if (r?.access_token) { ouvrirSession(r); await apresConnexion(); return; }
-        afficherCompte('✓ Compte créé. Ouvre le lien reçu par e-mail pour le confirmer, puis connecte-toi.', false);
+        emailAConfirmer = email;
+        afficherCompte('✓ Compte créé. Ouvre le lien reçu par e-mail pour le confirmer (regarde aussi dans les courriers indésirables), puis connecte-toi.', false);
       } else if (modeCompte === 'oubli') {
         await sbFetch('/auth/v1/recover?redirect_to=' + encodeURIComponent(adresseApp()), json({ email }));
         modeCompte = 'connexion';
@@ -1118,7 +1139,10 @@ function afficherCompte(message = '', erreur = true) {
         modeCompte = 'connexion';
         afficherCompte('✓ Mot de passe changé.', false);
       }
-    } catch (err) { statut($('#statutCompte'), messageAuth(err), true); }
+    } catch (err) {
+      statut($('#statutCompte'), messageAuth(err), true);
+      if (err.code === 'email_not_confirmed') proposerRenvoi(email);
+    }
   };
 }
 $('#btnCompte').onclick = () => { allerA('profil'); $('#blocCompte').scrollIntoView({ behavior: 'smooth' }); };

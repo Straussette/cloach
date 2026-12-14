@@ -313,6 +313,45 @@ verifier("courbe : durée de montée de FC proche de 45 s", all(30 <= e["montee_
 plat = courbe.resumer({**serie, "fc": [140 + (1 if int(t) % 2 else -1) for t in T]}, False)
 verifier("courbe : aucun effort sur une FC stable", plat["efforts"] == [])
 
+# Lignes droites : 10 min de footing puis 6 × 22 s (mise en vitesse de 4 s, 15 s à 5,5 m/s, relâchement de 3 s),
+# 90 s de marche entre chaque : repérées à la vitesse (la FC bouge à peine), phase stable sans la mise en vitesse.
+def ld_vitesse(t: float) -> tuple[float, float, float]:
+    if t < 600:
+        return 3.0, 170, 250
+    k, r = divmod(t - 600, 112)
+    if k >= 6 or r >= 22:
+        return 1.4, 110, 320
+    if r < 4:
+        return 1.4 + (5.5 - 1.4) * r / 4, 150 + 40 * r / 4, 230
+    if r < 19:
+        return 5.5, 190, 190
+    return 5.5 - (5.5 - 1.4) * (r - 19) / 3, 160, 230
+
+TL = [float(i) for i in range(600 + 6 * 112 + 60)]
+dist, d = [], 0.0
+for t in TL:
+    d += ld_vitesse(t)[0]
+    dist.append(d)
+serie_ld = {"temps": TL, "dist": dist, "alt": [50.0] * len(TL), "fc": [135.0 + (3 if 600 <= t else 0) for t in TL],
+            "puissance": [None] * len(TL), "cadence": [ld_vitesse(t)[1] for t in TL], "contact": [ld_vitesse(t)[2] for t in TL],
+            "ratio_vertical": [7.5] * len(TL)}
+res_ld = courbe.resumer(serie_ld, False)
+blocs = res_ld["blocs_rapides"]
+verifier("courbe : 6 lignes droites repérées à la vitesse", len(blocs) == 6)
+verifier("courbe : phase stable des lignes droites à 3:02/km, 190 pas/min, 190 ms",
+         all(b["stable"]["allure"] in ("3:01", "3:02", "3:03") and b["stable"]["cadence"] == 190 and b["stable"]["contact_ms"] == 190
+             for b in blocs))
+verifier("courbe : foulée de la phase stable (5,5 m/s à 190 pas/min ≈ 1,74 m)",
+         all(1.70 <= b["stable"]["foulee_m"] <= 1.78 for b in blocs))
+verifier("courbe : cadence et temps de contact par minute, finesse des données",
+         res_ld["courbe"][0].get("cadence") == 170 and res_ld["courbe"][0].get("contact_ms") == 250 and res_ld["mesure_toutes_les_s"] == 1.0)
+verifier("courbe : pas de bloc rapide sur un footing régulier", courbe.blocs_rapides({**serie_ld, "dist": [t * 3.0 for t in TL]}) == [])
+z = courbe.zoom(serie_ld, 10, 12)
+verifier("courbe : zoom point par point sur 2 min", 100 <= len(z["points"]) <= 121 and z["pas_s"] == 1.0
+         and max(p.get("cadence") or 0 for p in z["points"]) == 190)
+z_long = courbe.zoom(serie_ld, 0, 25)
+verifier("courbe : zoom long ramené à 400 points au plus", len(z_long["points"]) <= 400 and z_long["pas_s"] > 1)
+
 # ---------- Demande d'avis envoyée par l'app ----------
 from datetime import datetime as _dt  # noqa: E402
 

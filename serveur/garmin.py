@@ -366,7 +366,7 @@ class Garmins:
         self.base.completer_activite(uid, str(id_activite), champs)
         return {"vap_min_km": None, **resultat, "terrains": terrains.version(sport), "garmin": garmin_appele}
 
-    def courbe(self, uid: str, id_activite: str) -> dict[str, Any]:
+    def courbe(self, uid: str, id_activite: str, de_min: float | None = None, a_min: float | None = None) -> dict[str, Any]:
         """Courbe d'une sortie (FC, allure ou vitesse, puissance, altitude), temps dans chaque zone de FC de
         l'athlète et kilomètres un par un, d'après le profil détaillé (copie gardée, sinon un appel à Garmin)."""
         details, _ = self.details(uid, _ident(id_activite))
@@ -375,6 +375,8 @@ class Garmins:
         series = terrains.lire_series(details, velo)
         if not series:
             return {"indisponible": "Pas de profil détaillé pour cette activité (sortie sans GPS ni capteurs ?)."}
+        if de_min is not None:
+            return {"sport": "velo" if velo else "pied", "zoom": courbe.zoom(series, de_min, a_min if a_min is not None else de_min + 5)}
         z = self.base.lire_etat(uid).get("zones") or {}
         bornes = (z.get("velo" if velo else "pied") or {}).get("bornes_fc")
         resultat = courbe.resumer(series, velo, bornes)

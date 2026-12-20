@@ -46,6 +46,13 @@ for nom in ("contexte_du_jour", "enregistrer_plan", "avis_seance", "avis_du_jour
     verifier(f"outil {nom} présent", nom in outils)
 verifier("toutes les descriptions d'outils sont remplies", all(t.description for t in outils.values()))
 verifier("consignes du coach non vides", len(serveur.CONSIGNES) > 1000)
+# Chaque outil utile au coaching est cité dans les consignes : sinon Claude ne pense pas à l'appeler (un bilan
+# disait ne pas avoir le détail d'une séance faute d'avoir appelé courbe_activite). Exceptions : lectures Garmin
+# brutes que contexte_du_jour, historique et forme_du_jour résument déjà, et outils d'administration.
+SANS_CONSIGNE = {"activites_recentes", "activites_par_dates", "detail_activite", "resume_journee", "stress",
+                 "frequence_cardiaque", "analyser_historique", "importer_polar", "importer_archive"}
+oublies = sorted(n for n in outils if n not in SANS_CONSIGNE and n not in serveur.CONSIGNES)
+verifier(f"chaque outil utile est cité dans les consignes (oubliés : {', '.join(oublies) or 'aucun'})", not oublies)
 
 # ---------- Garde-fous ----------
 plan = [{"debut": (AJD + timedelta(days=7 * k)).isoformat(),

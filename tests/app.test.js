@@ -107,7 +107,7 @@ function serveur() {
 }
 
 // Ouvre l'app dans un onglet neuf, avec un état de compte donné (null = nouveau compte) et une session ou non
-async function ouvrir(navigateur, base, { theme = 'light', etat = ETAT, session = true, local = {}, activites = null, polar = { configure: true, connecte: false }, adresse = '/index.html' } = {}) {
+async function ouvrir(navigateur, base, { theme = 'light', etat = ETAT, session = true, local = {}, activites = null, polar = { configure: true, connecte: false }, adresse = '/index.html', garminExpire = false } = {}) {
   const erreurs = [], verifs = [];
   const page = await navigateur.newPage({ viewport: { width: 390, height: 844 }, colorScheme: theme });
   // CLOACH_LENTEUR=4 : processeur ralenti 4 fois, pour vérifier que les tests tiennent sur une machine lente comme celle de GitHub
@@ -129,6 +129,10 @@ async function ouvrir(navigateur, base, { theme = 'light', etat = ETAT, session 
     if (u.includes('/auth/v1/resend')) { RENVOIS.push(JSON.parse(r.request().postData() || '{}')); return r.fulfill({ json: {} }); }
     if (u.includes('/auth/v1/')) return r.fulfill({ json: {} });
     // Réponses du serveur dans leur vraie forme (voir zones.repartition(), garmin.py)
+    // Connexion Garmin expirée (jetons refusés par Garmin) : réponses du serveur dans leur vraie forme (garmin.py)
+    if (garminExpire && u.includes('/garmin/connexion')) { garminExpire = false; return r.fulfill({ json: { connecte: true, nom: 'Test' } }); }
+    if (garminExpire && u.includes('/garmin/etat')) return r.fulfill({ json: { connecte: true, expire: true, admin: false } });
+    if (garminExpire && u.includes('/garmin/')) return r.fulfill({ status: 400, json: { erreur: 'Ta connexion à Garmin a expiré : rebranche ton compte Garmin (Profil → Garmin) pour reprendre l\'import.', expire: true } });
     if (u.includes('/garmin/repartition')) return r.fulfill({ json: REPARTITION });
     if (u.includes('/garmin/records')) return r.fulfill({ json: { records: [] } });
     if (u.includes('/garmin/zones')) {
@@ -324,6 +328,20 @@ async function casParticuliers(navigateur, base) {
   const planFini = { ...ETAT, plan: { ...ETAT.plan, semaines: [{ debut: jour(-20), seances: [seance('g1', jour(-5), 'course', 'Footing')] }] } };
   await cas('plan terminé', { etat: planFini }, async ({ page, attendu }) => {
     await attendu('relance « ton plan est terminé »', () => page.$eval('#relanceJour', (e) => e.textContent.includes('terminé')));
+  });
+
+  // Connexion Garmin expirée : carte « Rebrancher Garmin » dans le Calendrier et le Profil, puis rebranchement
+  await cas('connexion Garmin expirée', { etat: ETAT, garminExpire: true }, async ({ page, attendu, onglet }) => {
+    await attendu('carte « connexion expirée » dans le Calendrier', () => page.$eval('#relanceJour', (e) => e.textContent.includes('expiré')));
+    await attendu('pas de « Garmin ne répond pas » dans la forme du jour', () => page.evaluate(() => !document.body.innerText.includes('Garmin ne répond pas')));
+    await onglet('profil');
+    await attendu('Profil : connexion expirée et bouton « Rebrancher Garmin »', () => page.$eval('#blocGarmin', (e) => e.textContent.includes('expiré') && !!e.querySelector('[data-rebrancher-garmin]')));
+    await page.click('#blocGarmin [data-rebrancher-garmin]');
+    await attendu('fenêtre de connexion Garmin ouverte', () => page.$eval('#dlgGarmin', (d) => d.open));
+    await page.fill('#g-email', 'test@exemple.fr');
+    await page.fill('#g-mdp', 'motdepasse');
+    await page.click('#btnGarminValider');
+    await attendu('après rebranchement : Garmin branché, plus d\'alerte', () => page.$eval('#blocGarmin', (e) => e.textContent.includes('branché') && !e.textContent.includes('expiré')));
   });
 
   // Plan long : pas de relance

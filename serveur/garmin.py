@@ -22,7 +22,7 @@ import time
 from typing import Any
 
 import requests
-from garminconnect import Garmin
+from garminconnect import Garmin, GarminConnectAuthenticationError
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
@@ -138,6 +138,15 @@ class CompteAbsent(RuntimeError):
     """L'utilisateur n'a pas encore branché son compte Garmin."""
 
 
+class ConnexionExpiree(CompteAbsent):
+    """Garmin refuse les jetons enregistrés (non renouvelés depuis des semaines) : il faut rebrancher le compte."""
+
+
+EXPIREE = ("Connexion Garmin expirée (Garmin refuse les jetons enregistrés, non renouvelés depuis des semaines) : "
+           "l'utilisateur doit rebrancher son compte dans l'app Cloach (Profil → Garmin).")
+EXPIREE_APP = "Ta connexion à Garmin a expiré : rebranche ton compte Garmin (Profil → Garmin) pour reprendre l'import."
+
+
 # Connexions à Garmin (identifiants ou code) tolérées par compte Cloach, sur 15 minutes
 ESSAIS_CONNEXION = Frein(6, 15 * 60)
 
@@ -163,6 +172,8 @@ class Garmins:
         # Analyse de tout l'historique, en tâche de fond : uid → état ; une seule à la fois sur le serveur
         self._lots: dict[str, dict[str, Any]] = {}
         self._arrets: set[str] = set()
+        # Comptes dont Garmin a refusé les jetons (connexion expirée), jusqu'à ce qu'ils soient rebranchés
+        self._expirees: set[str] = set()
 
     # ---------- Session Garmin d'un utilisateur ----------
 
@@ -177,8 +188,13 @@ class Garmins:
         if not jetons:
             raise CompteAbsent("Aucun compte Garmin branché : l'utilisateur peut le faire dans l'app Cloach (Profil → Garmin).")
         g = Garmin()
-        g.login(jetons)
+        try:
+            g.login(jetons)
+        except GarminConnectAuthenticationError as e:
+            self._expirees.add(uid)
+            raise ConnexionExpiree(EXPIREE) from e
         with self._verrou:
+            self._expirees.discard(uid)
             self._clients[uid] = g
             self._derniers_sauves[uid] = jetons
         return g
@@ -191,7 +207,11 @@ class Garmins:
         except Exception:
             # Session sans doute expirée : on réessaie une fois avec une session neuve.
             g = self.client(uid, neuf=True)
-            resultat = getattr(g, nom)(*args)
+            try:
+                resultat = getattr(g, nom)(*args)
+            except GarminConnectAuthenticationError as e:
+                self._expirees.add(uid)
+                raise ConnexionExpiree(EXPIREE) from e
         self._sauver(uid, g)
         return resultat
 
@@ -609,7 +629,7 @@ class Garmins:
         action = request.path_params.get("action", "")
         try:
             if action == "etat":
-                return repondre({"connecte": await asyncio.to_thread(self.branche, uid),
+                return repondre({"connecte": await asyncio.to_thread(self.branche, uid), "expire": uid in self._expirees,
                                  "admin": await asyncio.to_thread(self.base.est_admin, uid)})
             if action == "deconnexion":
                 self.oublier(uid)
@@ -660,6 +680,9 @@ class Garmins:
             if action == "repartition":
                 return repondre(await asyncio.to_thread(self.repartition, uid, int(corps.get("semaines") or 12),
                                                         corps.get("famille")))
+        except ConnexionExpiree:
+            print(f"Garmin ({action}) : connexion expirée", flush=True)
+            return repondre({"erreur": EXPIREE_APP, "expire": True}, 400)
         except Exception as e:
             print(f"Garmin ({action}) : {type(e).__name__} : {e}", flush=True)
             await asyncio.sleep(2)  # freine les essais à la chaîne
@@ -704,6 +727,8 @@ class Garmins:
             return {"erreur": "Période d'un an au plus"}, 400
         try:
             brutes = self.appeler(uid, "get_activities_by_date", debut.isoformat(), fin.isoformat())
+        except ConnexionExpiree:
+            raise
         except CompteAbsent:
             return {"erreur": "Branche d'abord ton compte Garmin."}, 400
         activites = [a for a in map(vers_activite, brutes or []) if a]
@@ -716,12 +741,14 @@ class Garmins:
         with self._verrou:
             self._clients.pop(uid, None)
             self._derniers_sauves.pop(uid, None)
+            self._expirees.discard(uid)
             self._attente = {k: v for k, v in self._attente.items() if v[0] != uid}
 
     def _terminer(self, uid: str, g: Garmin) -> dict[str, Any]:
         jetons = g.client.dumps()
         self.base.ecrire_jetons_garmin(uid, jetons)
         with self._verrou:
+            self._expirees.discard(uid)
             self._clients[uid] = g
             self._derniers_sauves[uid] = jetons
         return {"connecte": True, "nom": g.get_full_name() or ""}

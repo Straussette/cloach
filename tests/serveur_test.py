@@ -568,6 +568,42 @@ verifier("seuil 1 par la dérive : droite floue écartée", "fc" not in floue an
 collee = zones.seuil1_derive(_sorties_derive([(140 + 3 * i, -10 + 1.2 * i) for i in range(10)]), "pied", 171)
 verifier("seuil 1 par la dérive : trop près du seuil 2, écarté", "fc" not in collee and "seuil 2" in collee["ecartee"]["motif"])
 
+
+# Connexion Garmin expirée : jetons refusés → ConnexionExpiree (message pour Claude), signalée par la route etat
+class _BaseJetons:
+    def lire_jetons_garmin(self, uid):
+        return "{}"
+
+    def ecrire_jetons_garmin(self, uid, jetons):
+        pass
+
+
+class _GarminRefuse:
+    def login(self, *_):
+        raise garminconnect.GarminConnectAuthenticationError("Username and password are required")
+
+
+_vrai_garmin = _garmin.Garmin
+_garmin.Garmin = _GarminRefuse
+_g = _garmin.Garmins(_BaseJetons(), set())
+try:
+    _g.appeler("u1", "get_activities_by_date", "2026-01-01", "2026-01-02")
+    _expiree = None
+except _garmin.ConnexionExpiree as e:
+    _expiree = e
+verifier("Garmin : jetons refusés → ConnexionExpiree", _expiree is not None)
+verifier("Garmin : ConnexionExpiree est un CompteAbsent (outils MCP)", isinstance(_expiree, _garmin.CompteAbsent))
+verifier("Garmin : compte marqué expiré", "u1" in _g._expirees)
+r = None
+try:
+    _g._importer("u1", {"debut": "2026-01-01", "fin": "2026-01-02"})
+except _garmin.ConnexionExpiree:
+    r = "expiree"
+verifier("Garmin : l'import laisse passer ConnexionExpiree (réponse « expire » à l'app)", r == "expiree")
+_g.oublier("u1")
+verifier("Garmin : débrancher efface l'expiration", "u1" not in _g._expirees)
+_garmin.Garmin = _vrai_garmin
+
 if ECHECS:
     print(f"✗ Serveur : {len(ECHECS)} problème(s)\n  - " + "\n  - ".join(ECHECS))
     sys.exit(1)

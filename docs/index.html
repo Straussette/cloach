@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icones/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icones/icone-192.png">
 <link rel="manifest" href="manifest.json">
-<meta name="app-version" content="2026-12-07.1">
+<meta name="app-version" content="2026-12-25.1">
 <title>Cloach</title>
 <style>
   /* ---------- Couleurs (clair / sombre) ---------- */
@@ -1696,7 +1696,7 @@ let formeEnCours = false;
 const formeIncomplete = (f) => !f?.sommeil || !f?.body_battery;
 async function chargerForme() {
   const ajd = jourISO();
-  if (!session() || !etat.garmin.connecte || formeEnCours) return;
+  if (!session() || !etat.garmin.connecte || garminExpire || formeEnCours) return;
   const attente = formeDuJour?.erreur ? 2 * 60e3 : 10 * 60e3;
   if (formeDuJour?.jour === ajd && (!formeIncomplete(formeDuJour) || Date.now() - formeDuJour.lu < attente)) return;
   formeEnCours = true;
@@ -1733,7 +1733,7 @@ function signauxForme(f) {
 }
 
 function htmlForme() {
-  if (!etat.garmin.connecte) return '';
+  if (!etat.garmin.connecte || garminExpire) return ''; // expirée : la carte « Rebrancher Garmin » le dit
   if (!formeDuJour || formeDuJour.jour !== jourISO()) return '<div class="forme-jour"><span class="muted petit">Forme du jour : lecture de ta montre…</span></div>';
   if (formeDuJour.erreur) return '<div class="forme-jour"><span class="muted petit">Forme du jour : Garmin ne répond pas pour le moment. Nouvel essai dans 2 minutes, ou en revenant dans l\'app.</span></div>';
   const signaux = signauxForme(formeDuJour);
@@ -1758,7 +1758,7 @@ function htmlAvis() {
 
 function afficherJour() {
   $('#btnRecuperer').hidden = !(session() && sourceActive());
-  $('#relanceJour').innerHTML = htmlHistoriquePolar() + htmlRelancePlan();
+  $('#relanceJour').innerHTML = htmlGarminExpire() + htmlHistoriquePolar() + htmlRelancePlan();
   const ajd = jourISO();
   const lundi = lundiDe(jourChoisi);
   const dimanche = decaler(lundi, 6);
@@ -2223,13 +2223,47 @@ async function appelerServeur(chemin, corps = {}, delaiMax = 0) {
     throw new Error('le serveur ne répond pas (il se réveille peut-être : réessaie dans 30 secondes).');
   }
   const f = await r.json().catch(() => ({}));
+  if (f.expire) signalerGarminExpire(true);
   if (!r.ok) throw new Error(f.erreur || `Erreur ${r.status}`);
   return f;
 }
 
+// Connexion Garmin expirée : Garmin refuse les jetons gardés par le serveur (non renouvelés depuis des semaines,
+// faute d'ouvrir l'app). Le serveur répond `expire` ; l'app propose alors de rebrancher le compte.
+let garminExpire = false;
+function signalerGarminExpire(oui) {
+  if (garminExpire === oui) return;
+  garminExpire = oui;
+  afficherGarmin();
+  afficherJour();
+}
+function ouvrirConnexionGarmin() {
+  if (!session()) { alert('Connecte-toi d\'abord à Cloach (en haut de cette page).'); return; }
+  attenteGarmin = '';
+  $('#formGarmin').reset();
+  $('#etapeIdentifiants').hidden = false;
+  $('#etapeCode').hidden = true;
+  $('#btnGarminValider').textContent = 'Se connecter';
+  statut($('#statutGarmin'), '');
+  fetch(SERVEUR + '/sante').catch(() => {}); // réveille le serveur pendant la saisie
+  $('#dlgGarmin').showModal();
+}
+document.addEventListener('click', (e) => { if (e.target.closest('[data-rebrancher-garmin]')) ouvrirConnexionGarmin(); });
+function htmlGarminExpire() {
+  if (!session() || !garminExpire || !etat.garmin?.connecte) return '';
+  return `<div class="carte relance" id="relanceGarmin"><b>⌚ Ta connexion à Garmin a expiré</b>
+    <p class="muted petit">Garmin coupe l'accès après quelques semaines sans utiliser l'app : tes nouvelles sorties n'arrivent plus. Rebranche ton compte Garmin (ton historique déjà importé reste là).</p>
+    <button class="btn" type="button" data-rebrancher-garmin>Rebrancher Garmin</button></div>`;
+}
+
 function afficherGarmin() {
   const bloc = $('#blocGarmin');
-  if (etat.garmin.connecte) {
+  if (etat.garmin.connecte && garminExpire) {
+    bloc.innerHTML = `<p class="statut erreur">⚠ Ta connexion à Garmin a expiré : Garmin coupe l'accès après quelques semaines sans utiliser l'app. Rebranche ton compte pour reprendre l'import (ton historique déjà importé reste là).</p>
+      <div class="rangee">
+        <button class="btn" type="button" data-rebrancher-garmin>Rebrancher Garmin</button>
+      </div>`;
+  } else if (etat.garmin.connecte) {
     bloc.innerHTML = `<p>⌚ Compte Garmin branché${etat.garmin.nom ? ` (<b>${esc(etat.garmin.nom)}</b>)` : ''}. Claude lit tes activités, ton sommeil, ta VFC, ta Body Battery et ton statut d'entraînement.</p>
       <p class="muted petit">${etat.garmin.dernierImport ? `Historique importé (mis à jour le ${esc(dateLisible(etat.garmin.dernierImport, false))}).` : 'Historique pas encore importé.'}</p>
       <div class="rangee">
@@ -2245,17 +2279,7 @@ function afficherGarmin() {
   } else {
     bloc.innerHTML = `<p class="muted">Branche ta montre pour que Claude s'appuie sur tes vraies données : activités, sommeil, VFC, Body Battery, charge d'entraînement.</p>
       <button class="btn" type="button" id="btnGarminBrancher">Brancher mon compte Garmin</button>`;
-    $('#btnGarminBrancher').onclick = () => {
-      if (!session()) { alert('Connecte-toi d\'abord à Cloach (en haut de cette page).'); return; }
-      attenteGarmin = '';
-      $('#formGarmin').reset();
-      $('#etapeIdentifiants').hidden = false;
-      $('#etapeCode').hidden = true;
-      $('#btnGarminValider').textContent = 'Se connecter';
-      statut($('#statutGarmin'), '');
-      fetch(SERVEUR + '/sante').catch(() => {}); // réveille le serveur pendant la saisie
-      $('#dlgGarmin').showModal();
-    };
+    $('#btnGarminBrancher').onclick = ouvrirConnexionGarmin;
   }
 }
 
@@ -2280,8 +2304,10 @@ $('#formGarmin').onsubmit = async (e) => {
       return;
     }
     $('#dlgGarmin').close();
+    garminExpire = false;
     await modifier(() => { etat.garmin = { ...etat.garmin, connecte: true, nom: r.nom || '' }; });
     if (!etat.garmin.dernierImport) ouvrirImport();
+    else mettreAJourHistorique(true).catch(() => {}); // rebranché après une expiration : les sorties manquantes arrivent
   } catch (err) {
     statut($('#statutGarmin'), err.message, true);
   } finally {
@@ -2641,6 +2667,7 @@ async function verifierGarmin() {
     const r = await appelerGarmin('etat');
     if (typeof r.admin === 'boolean') { ecrireLocal('cloach-admin', r.admin); afficherLienApercu(); }
     if (r.connecte !== !!etat.garmin.connecte) modifier(() => { etat.garmin = { ...etat.garmin, connecte: r.connecte }; });
+    if (typeof r.expire === 'boolean') signalerGarminExpire(r.expire);
   } catch { /* serveur endormi ou hors ligne : on garde l'état connu */ }
 }
 

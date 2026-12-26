@@ -1400,6 +1400,21 @@ async def tours_activite(id_activite: str) -> dict[str, Any]:
 
 
 @mcp.tool()
+async def trace_activite(id_activite: str, pas_m: float = Field(default=10, ge=1, le=500),
+                         format_gpx: bool = False) -> dict[str, Any]:
+    """Garmin : tracé GPS d'une sortie (pour la revoir sur une carte, en tirer un itinéraire ou un GPX) :
+    points [lat, lon, alt] allégés à un point tous les pas_m mètres environ (5 000 au plus), distance et nombre
+    de points reçus ; avec format_gpx, le tracé au format GPX à la place des points."""
+    uid = _uid()
+    try:
+        return await anyio.to_thread.run_sync(garmins.trace, uid, id_activite, pas_m, format_gpx)
+    except CompteAbsent as exc:
+        raise ToolError(str(exc)) from exc
+    except Exception as exc:
+        raise ToolError(_causes(exc)) from exc
+
+
+@mcp.tool()
 async def resume_journee(jour: str | None = None) -> dict[str, Any]:
     """Garmin : résumé d'une journée (pas, calories, FC repos, stress, Body Battery, intensité)."""
     return await _garmin("get_user_summary", _jour(jour))

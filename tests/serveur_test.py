@@ -50,7 +50,7 @@ verifier("consignes du coach non vides", len(serveur.CONSIGNES) > 1000)
 # disait ne pas avoir le détail d'une séance faute d'avoir appelé courbe_activite). Exceptions : lectures Garmin
 # brutes que contexte_du_jour, historique et forme_du_jour résument déjà, et outils d'administration.
 SANS_CONSIGNE = {"activites_recentes", "activites_par_dates", "detail_activite", "resume_journee", "stress",
-                 "frequence_cardiaque", "analyser_historique", "importer_polar", "importer_archive"}
+                 "frequence_cardiaque", "analyser_historique", "importer_polar", "importer_archive", "trace_activite"}
 oublies = sorted(n for n in outils if n not in SANS_CONSIGNE and n not in serveur.CONSIGNES)
 verifier(f"chaque outil utile est cité dans les consignes (oubliés : {', '.join(oublies) or 'aucun'})", not oublies)
 
@@ -358,6 +358,23 @@ verifier("courbe : zoom point par point sur 2 min", 100 <= len(z["points"]) <= 1
          and max(p.get("cadence") or 0 for p in z["points"]) == 190)
 z_long = courbe.zoom(serie_ld, 0, 25)
 verifier("courbe : zoom long ramené à 400 points au plus", len(z_long["points"]) <= 400 and z_long["pas_s"] > 1)
+
+# ---------- Tracé GPS d'une sortie ----------
+import trace_gps  # noqa: E402
+poly = {"geoPolylineDTO": {"polyline": [{"lat": 45.2344 + i * 0.00001, "lon": 2.0817, "altitude": 540.0 + i * 0.1} for i in range(2000)]}}
+pts = trace_gps.points_de(poly)
+verifier("tracé : points lus dans geoPolylineDTO", len(pts) == 2000 and pts[0][:2] == (45.2344, 2.0817))
+res = trace_gps.resumer(pts, 10)
+verifier("tracé : distance juste (~2,2 km)", abs(res["distance_km"] - 2.22) < 0.05)
+verifier("tracé : un point tous les 10 m environ", 200 <= res["nombre"] <= 240 and res["points"][-1][0] == round(pts[-1][0], 6))
+mesures = {"metricDescriptors": [{"key": "directLatitude", "metricsIndex": 0}, {"key": "directLongitude", "metricsIndex": 1},
+                                 {"key": "directElevation", "metricsIndex": 2}],
+           "activityDetailMetrics": [{"metrics": [45.0, 2.0, 500.0]}, {"metrics": [None, None, 501.0]}, {"metrics": [45.001, 2.0, 502.0]}]}
+verifier("tracé : à défaut, mesures directLatitude / directLongitude", trace_gps.points_de(mesures) == [(45.0, 2.0, 500.0), (45.001, 2.0, 502.0)])
+verifier("tracé : sans GPS, indisponible", "indisponible" in trace_gps.resumer(trace_gps.points_de({}), 10))
+verifier("tracé : 5 000 points au plus", len(trace_gps.alleger(pts * 10, 0.1)) <= trace_gps.POINTS_MAX)
+g = trace_gps.gpx(pts[:3], "Boucle <test>")
+verifier("tracé : GPX valide", g.startswith("<?xml") and g.count("<trkpt") == 3 and "Boucle &lt;test&gt;" in g and "<ele>540.0</ele>" in g)
 
 # ---------- Demande d'avis envoyée par l'app ----------
 from datetime import datetime as _dt  # noqa: E402

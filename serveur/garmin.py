@@ -31,6 +31,7 @@ from freins import Frein
 import courbe
 import dfa
 import terrains
+import trace_gps
 import vap
 import zones
 from entrainements import vers_garmin_tous
@@ -385,6 +386,20 @@ class Garmins:
         champs = {**resultat, "terrains": analyse or {"v": terrains.version(sport), "vide": True}}
         self.base.completer_activite(uid, str(id_activite), champs)
         return {"vap_min_km": None, **resultat, "terrains": terrains.version(sport), "garmin": garmin_appele}
+
+    def trace(self, uid: str, id_activite: str, pas_m: float = trace_gps.PAS_DEFAUT_M, format_gpx: bool = False) -> dict[str, Any]:
+        """Tracé GPS d'une sortie, demandé à Garmin (la copie gardée des détails n'a pas les coordonnées) :
+        points allégés, ou le GPX complet."""
+        ident = _ident(id_activite)
+        if not ident.isdigit():
+            return {"indisponible": "Tracé disponible seulement pour les sorties Garmin."}
+        details = self.appeler(uid, "get_activity_details", ident, 100, 10000) or {}
+        points = trace_gps.points_de(details)
+        if format_gpx:
+            if len(points) < 2:
+                return {"indisponible": "Pas de tracé GPS pour cette activité."}
+            return {"gpx": trace_gps.gpx(trace_gps.alleger(points, pas_m), f"Garmin {ident}")}
+        return trace_gps.resumer(points, pas_m)
 
     def courbe(self, uid: str, id_activite: str, de_min: float | None = None, a_min: float | None = None) -> dict[str, Any]:
         """Courbe d'une sortie (FC, allure ou vitesse, puissance, altitude), temps dans chaque zone de FC de

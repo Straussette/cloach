@@ -389,6 +389,16 @@ async function casParticuliers(navigateur, base) {
       await attendu('un seul appel par sortie', () => CARTES_DEMANDEES.length === avant + 1);
     });
   }
+  await cas('fermer la carte', { etat: ETAT }, async ({ page, attendu }) => {
+    await page.setViewportSize({ width: 390, height: 560 });
+    await page.click('#carteJour [data-carte]');
+    await attendu('carte ouverte', () => page.$('#carteGps path.trace'));
+    await page.$eval('#dlgCarte', (d) => { d.scrollTop = d.scrollHeight; });
+    await attendu('« Fermer » reste visible en bas de la fenêtre', () => page.evaluate(() => { const b = document.querySelector('#btnCarteFermer'), r = b.getBoundingClientRect(); return document.querySelector('#dlgCarte').scrollTop > 50 && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b; }));
+    if (process.env.CAPTURES) await page.screenshot({ path: `${process.env.CAPTURES}/fermer.png` });
+    await page.mouse.click(195, 3);
+    await attendu('toucher à côté ferme la carte', () => page.$eval('#dlgCarte', (d) => !d.open));
+  });
   await cas('sortie sans GPS', { etat: ETAT, carte: 'sans-gps' }, async ({ page, attendu }) => {
     await page.click('#carteJour [data-carte]');
     await attendu('sans GPS : profil seul, avec une explication', () => page.evaluate(() => document.querySelector('#carteGps').hidden && !!document.querySelector('#profilCarte polygon') && document.querySelector('#statutCarte').textContent.includes('Pas de GPS')));

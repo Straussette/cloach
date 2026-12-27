@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icones/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icones/icone-192.png">
 <link rel="manifest" href="manifest.json">
-<meta name="app-version" content="2026-12-27.2">
+<meta name="app-version" content="2026-12-27.3">
 <title>Cloach</title>
 <style>
   /* ---------- Couleurs (clair / sombre) ---------- */
@@ -369,10 +369,11 @@
 
   /* ---------- Carte et profil d'une sortie ---------- */
   .lien-carte { display:block; border:0; background:none; color:var(--accent); font:inherit; font-size:.88rem; font-weight:600; padding:6px 0; cursor:pointer; text-align:left; }
-  #dlgCarte { width:min(720px, calc(100% - 16px)); max-height:calc(100dvh - 16px); }
+  #dlgCarte { width:min(720px, calc(100% - 16px)); max-height:calc(100dvh - 16px - 2 * max(env(safe-area-inset-top), env(safe-area-inset-bottom))); } /* centrée : jamais sous l'heure de l'iPhone */
   .corps-carte { padding:14px; display:grid; gap:12px; grid-template-columns:minmax(0, 1fr); }
   #statutCarte:empty { display:none; }
-  .tete-carte { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; }
+  .tete-carte { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; position:sticky; top:0; z-index:2; margin:-14px -14px 0; padding:14px 14px 8px; background:var(--surface); }
+  #btnCarteFermer { flex:none; }
   .carte-gps { height:38vh; height:38dvh; min-height:200px; border-radius:12px; overflow:hidden; isolation:isolate; border:1px solid var(--border); }
   .carte-gps path.trace { stroke:var(--c); }
   .carte-gps path.trace.effort { stroke:var(--vif); }
@@ -834,7 +835,7 @@
 <dialog id="dlgCarte" aria-labelledby="titreCarte">
   <div class="corps-carte">
     <div class="tete-carte"><div><h2 id="titreCarte" style="margin:0"></h2><div class="muted petit" id="metaCarte"></div></div>
-      <button class="btn discret" type="button" id="btnCarteFermer">Fermer</button></div>
+      <button class="btn discret" type="button" id="btnCarteFermer">✕ Fermer</button></div>
     <button type="button" class="lien-carte" id="btnCarteJour" style="padding:0" hidden>📅 Voir la sortie dans le Calendrier ›</button>
     <p class="statut" id="statutCarte" role="status"></p>
     <div class="carte-gps" id="carteGps" role="region" aria-label="Carte de la sortie" hidden></div>
@@ -1865,6 +1866,7 @@ function fermerCarte() {
 }
 $('#btnCarteFermer').onclick = () => $('#dlgCarte').close();
 $('#dlgCarte').addEventListener('close', fermerCarte);
+$('#dlgCarte').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); }); // toucher à côté ferme aussi
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-carte]');
   if (b) ouvrirCarte(b.dataset.carte, b.dataset.dureeRecord ? { mesure: b.dataset.mesureRecord, duree: b.dataset.dureeRecord } : null);

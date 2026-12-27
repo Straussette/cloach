@@ -29,7 +29,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from donnees import Supabase
-from fichiers import doublon
+from fichiers import doublon, positions as positions_points
 from polar import sport_cloach
 
 API = "https://intervals.icu/api/v1"
@@ -127,6 +127,16 @@ def vers_details(streams: Any, velo: bool) -> dict[str, Any] | None:
             "activityDetailMetrics": [{"metrics": p} for p in points]}
 
 
+def vers_positions(streams: Any) -> list[list[float]]:
+    """Mesures distance et latlng → [distance, latitude, longitude]. latlng : couples [lat, lon], ou latitudes dans
+    `data` et longitudes dans `data2`."""
+    par_type = {s.get("type"): s for s in streams if isinstance(s, dict)} if isinstance(streams, list) else {}
+    dist, lieu = (par_type.get(k) or {} for k in ("distance", "latlng"))
+    lats, lons = lieu.get("data") or [], lieu.get("data2")
+    couples = list(zip(lats, lons)) if lons else [c if isinstance(c, (list, tuple)) and len(c) == 2 else (None, None) for c in lats]
+    return positions_points([{"dist": d, "lat": la, "lon": lo} for d, (la, lo) in zip(dist.get("data") or [], couples)])
+
+
 class Intervals:
     def __init__(self, base: Supabase, origines: set[str]) -> None:
         self.base = base
@@ -161,6 +171,11 @@ class Intervals:
         compte["nom"] = str((infos or {}).get("name") or (infos or {}).get("firstname") or "")[:80]
         self.base.ecrire_jetons_intervals(uid, json.dumps(compte))
         return compte["nom"]
+
+    def positions(self, uid: str, ident: str) -> list[list[float]]:
+        """Tracé GPS d'une sortie, demandé à l'ouverture de la carte."""
+        return vers_positions(self._get(self._compte(uid), f"/activity/{ident.removeprefix('intervals-')}/streams",
+                                        types="distance,latlng"))
 
     def importer(self, uid: str, debut: date, fin: date) -> int:
         compte = self._compte(uid)

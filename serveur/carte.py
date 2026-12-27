@@ -1,7 +1,7 @@
 """Carte et profil altimétrique d'une sortie, pour l'app : points réguliers le long du parcours (distance,
 altitude lissée, position GPS si elle est connue) et place des meilleurs efforts en montée, retrouvés avec le même
 calcul que l'analyse par terrain (terrains.py) : ce sont les valeurs des records, avec en plus l'endroit. Et les
-blocs de la séance un par un (côtes répétées, fractions).
+blocs de la séance un par un (côtes répétées, fractions), pour l'app et pour Claude (blocs_coach).
 Fonctions pures, testables sans réseau.
 """
 
@@ -19,6 +19,8 @@ MESURES_EFFORT = {"vam": "vam", "vitesse_vap": "vap", "vitesse": "vitesse", "pui
 COTE_COURTE_M = 8.0      # dénivelé minimal d'une côte, pour une séance de côtes courtes
 MARGE_COTE_M = 1.0       # en deçà, on est encore au pied de la côte, ou déjà en haut
 PENTE_COURTE = 4.0       # et sa pente moyenne minimale (%)
+BLOCS_COACH_MAX = 40     # blocs détaillés pour Claude, au plus
+TIERS_MIN_S = 60         # en dessous, un bloc n'est pas découpé en tiers
 POINTS_BLOC = 80         # points du profil d'un bloc, au plus
 
 
@@ -155,22 +157,85 @@ def _cotes(lisse: list[float], dist: list[float]) -> list[tuple[int, int]]:
     return montees
 
 
-def blocs(p: dict[str, Any], a_pied: bool, tours: list[list[float]] | None = None) -> dict[str, Any]:
-    """{ source: montre | relief, liste: [portion + profil [[distance, altitude]]] }, dans l'ordre de la sortie."""
+def _places(p: dict[str, Any], tours: list[list[float]] | None) -> list[tuple[int, int]]:
     dist, lisse = p["s"]["dist"], p["lisse"]
     if tours:
         places = [(bisect_left(dist, a), min(bisect_left(dist, b), len(dist) - 1)) for a, b in tours]
     else:
         places = _cotes(lisse, dist)
+    return [(a, b) for a, b in places if a < b]
+
+
+def blocs(p: dict[str, Any], a_pied: bool, tours: list[list[float]] | None = None) -> dict[str, Any]:
+    """{ source: montre | relief, liste: [portion + profil [[distance, altitude]]] }, dans l'ordre de la sortie."""
+    dist, lisse = p["s"]["dist"], p["lisse"]
     liste = []
-    for debut, fin in places:
-        portion = _portion(p, debut, fin, a_pied) if debut < fin else None
+    for debut, fin in _places(p, tours):
+        portion = _portion(p, debut, fin, a_pied)
         if not portion:
             continue
         pas = max(1, -(-(fin - debut) // (POINTS_BLOC - 1)))
         portion["profil"] = [[round(dist[i], 1), round(lisse[i], 1)] for i in [*range(debut, fin, pas), fin]]
         liste.append(portion)
     return {"source": "montre" if tours else "relief", "liste": liste}
+
+
+def blocs_coach(details: dict[str, Any], velo: bool, a_pied: bool, tours: list[list[float]] | None = None) -> dict[str, Any] | None:
+    """Les mêmes blocs, pour Claude (courbe_activite) : valeurs lisibles, FC au pied, récupération avant le bloc
+    suivant, gestion de l'effort (VAM ou vitesse, puissance et FC par tiers de distance), et évolution du premier
+    au dernier quand ils se ressemblent. None sans bosse ni bloc."""
+    p = terrains.preparer(details, velo)
+    if not p or p["s"]["dist"][-1] <= p["s"]["dist"][0]:
+        return None
+    s = p["s"]
+    dist, temps = s["dist"], s["temps"]
+    allure = lambda v: f"{int(round(1000 / v)) // 60}:{int(round(1000 / v)) % 60:02d}"
+    gardes = [(a, b, x) for a, b in _places(p, tours) if (x := _portion(p, a, b, a_pied))]
+    if not gardes:
+        return None
+    liste = []
+    for n, (debut, fin, x) in enumerate(gardes[:BLOCS_COACH_MAX], 1):
+        ligne: dict[str, Any] = {"n": n, "debut_min": round((temps[debut] - temps[0]) / 60, 1),
+                                 "de_km": round((x["de_m"] - dist[0]) / 1000, 2), "distance_m": x["a_m"] - x["de_m"],
+                                 "duree_s": x["duree_s"], "d_plus": x["denivele_m"], "pente_pct": x["pente"]}
+        monte = x["pente"] > terrains.PLAT_PCT
+        if monte:
+            ligne["vam"] = x["vam"]
+        if a_pied:
+            ligne["allure"] = allure(x["vitesse"])
+            if "vap_min_km" in x:
+                ligne["vap"] = allure(1000 / 60 / x["vap_min_km"])
+        else:
+            ligne["vitesse_kmh"] = round(x["vitesse"] * 3.6, 1)
+        ligne.update({k: x[k] for k in ("puissance", "fc", "fc_max") if k in x})
+        if s["fc"][debut]:
+            ligne["fc_depart"] = round(s["fc"][debut])
+        bornes = [debut, *(bisect_left(dist, dist[debut] + (dist[fin] - dist[debut]) * k / 3) for k in (1, 2)), fin]
+        tiers = [_portion(p, a, b, a_pied) if a < b else None for a, b in zip(bornes, bornes[1:])]
+        if x["duree_s"] >= TIERS_MIN_S and all(tiers):
+            ligne["par_tiers"] = {nom: [t[cle] for t in tiers] for nom, cle in
+                                  ((("vam", "vam"),) if monte else ()) + (("puissance", "puissance"), ("fc", "fc"))
+                                  if all(cle in t for t in tiers)}
+            if not monte:
+                ligne["par_tiers"]["allure" if a_pied else "vitesse_kmh"] = [
+                    allure(t["vitesse"]) if a_pied else round(t["vitesse"] * 3.6, 1) for t in tiers]
+        if n < len(gardes):
+            ligne["recuperation_s"] = round(temps[gardes[n][0]] - temps[fin])
+        liste.append(ligne)
+    portions = [x for _, _, x in gardes]
+    resultat: dict[str, Any] = {
+        "source": "blocs d'effort marqués par la montre" if tours else "montées repérées sur le relief",
+        "nombre": len(gardes), "duree_totale_s": sum(x["duree_s"] for x in portions),
+        "d_plus_total": sum(max(0, x["denivele_m"]) for x in portions), "liste": liste}
+    # Du premier au dernier : seulement entre blocs comparables (durée et pente proches), sinon l'écart ne dit rien
+    durees, pentes = [x["duree_s"] for x in portions], [x["pente"] for x in portions]
+    if len(portions) >= 3 and max(durees) <= 1.5 * min(durees) and max(pentes) - min(pentes) <= 3:
+        premier, dernier = portions[0], portions[-1]
+        cles = (("vam",) if min(pentes) > terrains.PLAT_PCT else ()) + ("vitesse", "puissance")
+        resultat["premier_au_dernier"] = {
+            **{f"{k}_pct": round((dernier[k] / premier[k] - 1) * 100, 1) for k in cles if premier.get(k) and dernier.get(k)},
+            **({"fc_bpm": dernier["fc"] - premier["fc"]} if "fc" in premier and "fc" in dernier else {})}
+    return resultat
 
 
 # ---------- Réponse pour l'app ----------

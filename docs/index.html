@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icones/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icones/icone-192.png">
 <link rel="manifest" href="manifest.json">
-<meta name="app-version" content="2026-12-27.4">
+<meta name="app-version" content="2026-12-27.5">
 <title>Cloach</title>
 <style>
   /* ---------- Couleurs (clair / sombre) ---------- */
@@ -944,7 +944,7 @@ if (APERCU) {
       if (chemin.startsWith('/garmin/repartition')) return reponse({ semaines: [], total: [0, 0, 0, 0, 0] });
       if (chemin.startsWith('/garmin/records')) return reponse({ records: [] });
       if (chemin.includes('/importer')) return reponse(chemin.startsWith('/fichiers') ? { importees: 0, doublons: 0, illisibles: 0 } : { nombre: 0 });
-      if (chemin.startsWith('/garmin/carte')) return reponse(carteA(APERCU === 'garmin'));
+      if (chemin.startsWith('/garmin/carte')) return reponse(carteA(APERCU !== 'fichiers'));
       if (chemin.startsWith('/garmin/forme')) return reponse({ jour: jourA(0) });
       return reponse({ erreur: 'Mode aperçu : rien n\'est envoyé au serveur.' }, 400);
     }
@@ -1752,7 +1752,9 @@ function htmlNote(n) {
 // coloré selon la pente et les meilleurs efforts en montée, placés par le serveur (route /garmin/carte, carte.py)
 const SPORTS_CARTE = new Set(['course', 'trail', 'velo', 'ski_rando']);
 const carteUtile = (a) => SPORTS_CARTE.has(a.sport) && Number(a.distance_km) > 0 && !/virtual|indoor|treadmill/.test(a.type || '');
-const htmlLienCarte = (a) => (carteUtile(a) ? `<button type="button" class="lien-carte" data-carte="${esc(a.id)}">${/^\d+$/.test(a.id) ? '🗺️ Carte et profil' : '📈 Profil'}</button>` : '');
+// Tracé demandé à Garmin, Polar ou intervals.icu à l'ouverture ; un fichier importé n'est pas gardé, son tracé non plus
+const carteGpsPossible = (id) => /^(\d+$|polar-|intervals-)/.test(id);
+const htmlLienCarte = (a) => (carteUtile(a) ? `<button type="button" class="lien-carte" data-carte="${esc(a.id)}">${carteGpsPossible(a.id) ? '🗺️ Carte et profil' : '📈 Profil'}</button>` : '');
 const FONDS_CARTE = {
   ign: { nom: 'Plan IGN (France)', attribution: '© IGN', url: 'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/png&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}' },
   osm: { nom: 'OpenStreetMap', attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' },
@@ -1853,8 +1855,9 @@ async function ouvrirCarte(id, effort = null) {
     if (d.efforts?.[effort?.mesure]?.[effort.duree]) Object.assign(v, effort);
     v.morceaux = morceauxPente(d.points);
     statut($('#statutCarte'), d.gps ? '' : d.trace_manque === 'expire' ? 'Carte indisponible : ta connexion à Garmin a expiré. Rebranche-la dans le Profil.'
+      : d.trace_manque === 'source' ? `${id.startsWith('polar-') ? 'Polar ne donne pas le tracé de cette sortie (il ne le garde que 30 jours)' : 'intervals.icu ne donne pas le tracé pour le moment'} : voici le profil.`
       : d.trace_manque ? 'Garmin ne donne pas la carte pour le moment : réessaie plus tard. Voici le profil.'
-        : /^\d+$/.test(id) ? 'Pas de GPS sur cette sortie : voici son profil.' : 'La carte existe seulement pour les sorties Garmin : voici le profil.');
+        : carteGpsPossible(id) ? 'Pas de GPS sur cette sortie : voici son profil.' : 'Pas de carte pour une sortie importée d\'un fichier : voici le profil.');
     dessinerProfil();
     dessinerBlocs();
     dessinerEfforts();

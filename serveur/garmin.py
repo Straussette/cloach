@@ -402,10 +402,15 @@ class Garmins:
             return {"gpx": trace_gps.gpx(trace_gps.alleger(points, pas_m), f"Garmin {ident}")}
         return trace_gps.resumer(points, pas_m)
 
+    # Tracé GPS des sorties d'une autre source : { préfixe de l'id: fonction(uid, id) } (branché dans serveur.py)
+    traceurs: dict[str, Any] = {}
+
     def positions(self, uid: str, ident: str) -> list[list[float]]:
-        """Position GPS le long d'une sortie Garmin (carte.positions) : demandée à Garmin la première fois, puis
-        gardée à côté du profil dans le stockage privé (series/<uid>/<id>.gps.json.gz, effacé avec le compte)."""
-        if not ident.isdigit():
+        """Position GPS le long d'une sortie (carte.positions) : demandée à Garmin, à Polar ou à intervals.icu
+        (`traceurs`) à la première ouverture de la carte, puis gardée à côté du profil dans le stockage privé
+        (series/<uid>/<id>.gps.json.gz, effacé avec le compte)."""
+        traceur = self.traceurs.get(ident.split("-", 1)[0])
+        if not ident.isdigit() and not traceur:  # fichier importé : le fichier n'est pas gardé, son tracé non plus
             return []
         try:
             brut = self.base.lire_serie(uid, f"{ident}.gps")
@@ -413,9 +418,12 @@ class Garmins:
                 return json.loads(gzip.decompress(brut))
         except Exception as e:
             print(f"Lecture du tracé {ident} : {type(e).__name__} : {e}", flush=True)
-        details = self.appeler(uid, "get_activity_details", ident, 4000, 4000) or {}
-        trace = carte.positions(details)
-        if details.get("metricDescriptors"):  # une sortie sans GPS est gardée vide : on ne la redemande pas
+        if traceur:
+            trace, lu = traceur(uid, ident), True
+        else:
+            details = self.appeler(uid, "get_activity_details", ident, 4000, 4000) or {}
+            trace, lu = carte.positions(details), bool(details.get("metricDescriptors"))
+        if lu:  # une sortie sans GPS est gardée vide : on ne la redemande pas
             try:
                 self.base.ecrire_serie(uid, f"{ident}.gps", gzip.compress(json.dumps(trace, separators=(",", ":")).encode()))
             except Exception as e:
@@ -424,13 +432,14 @@ class Garmins:
 
     def tours_effort(self, uid: str, ident: str) -> list[list[float]]:
         """Blocs d'effort marqués par la montre (carte.tours_effort), gardés comme le tracé
-        (series/<uid>/<id>.tours.json.gz). Vide si Garmin ne répond pas : les montées prennent le relais."""
-        if not ident.isdigit():
-            return []
+        (series/<uid>/<id>.tours.json.gz ; écrits à l'import pour un fichier FIT ou Polar). Vide si Garmin ne répond
+        pas : les montées prennent le relais."""
         try:
             brut = self.base.lire_serie(uid, f"{ident}.tours")
             if brut:
                 return json.loads(gzip.decompress(brut))
+            if not ident.isdigit():
+                return []
             splits = self.appeler(uid, "get_activity_splits", ident) or {}
             blocs = carte.tours_effort(splits)
             if splits.get("lapDTOs"):
@@ -451,13 +460,14 @@ class Garmins:
             manque = "expire"
         except Exception as e:
             print(f"Tracé {ident} : {type(e).__name__} : {e}", flush=True)
-            manque = "garmin"
+            manque = "garmin" if ident.isdigit() else "source"
         return {**carte.construire(details, trace, sport, self.tours_effort(uid, ident)), **({"trace_manque": manque} if manque else {})}
 
     def courbe(self, uid: str, id_activite: str, de_min: float | None = None, a_min: float | None = None) -> dict[str, Any]:
         """Courbe d'une sortie (FC, allure ou vitesse, puissance, altitude), temps dans chaque zone de FC de
         l'athlète et kilomètres un par un, d'après le profil détaillé (copie gardée, sinon un appel à Garmin)."""
-        details, _ = self.details(uid, _ident(id_activite))
+        ident = _ident(id_activite)
+        details, _ = self.details(uid, ident)
         cles = {d.get("key") for d in details.get("metricDescriptors") or []}
         velo = "directBikeCadence" in cles
         series = terrains.lire_series(details, velo)
@@ -469,6 +479,14 @@ class Garmins:
         bornes = (z.get("velo" if velo else "pied") or {}).get("bornes_fc")
         resultat = courbe.resumer(series, velo, bornes)
         resultat["sport"] = "velo" if velo else "pied"
+        # Bosses et blocs un par un, comme dans « Carte et profil » (VAP seulement si la montre a compté des pas)
+        a_pied = not velo and bool(cles & {"directDoubleCadence", "directRunCadence"})
+        try:
+            bosses = carte.blocs_coach(details, velo, a_pied, self.tours_effort(uid, ident))
+            if bosses:
+                resultat["bosses_et_blocs"] = bosses
+        except Exception as e:  # la courbe reste utile sans eux
+            print(f"Blocs {ident} : {type(e).__name__} : {e}", flush=True)
         if not bornes:
             resultat["zones"] = "pas encore calculées (temps par zone indisponible)"
         return resultat

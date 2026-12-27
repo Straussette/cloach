@@ -418,6 +418,12 @@ async function casParticuliers(navigateur, base) {
     await attendu('sans GPS : Leaflet pas chargé', () => page.evaluate(() => !window.L));
   });
 
+  // Hors Garmin : bouton et message selon la source
+  await cas('carte selon la source', { etat: ETAT }, async ({ page, attendu }) => {
+    await attendu('carte : bouton pour Garmin, Polar et intervals.icu, profil pour un fichier', () => page.evaluate(() => ['123', 'polar-1', 'intervals-i5', 'fichier-ab']
+      .map((id) => htmlLienCarte({ id, sport: 'trail', distance_km: 10 }).includes('Carte et profil')).join()  === 'true,true,true,false'));
+  });
+
   // Record de montée touché dans « Selon le relief » : la carte s'ouvre sur la portion, puis lien vers le Calendrier
   await cas('record de montée sur la carte', { etat: ETAT, terrains: true }, async ({ page, attendu, onglet }) => {
     await onglet('stats');

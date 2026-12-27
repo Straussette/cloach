@@ -442,6 +442,60 @@ b_m = carte.construire(sortie, trace, "trail", [[1000, 1500], [2000, 2400]])["bl
 verifier("blocs : ceux de la montre priment", b_m["source"] == "montre" and [round(b["de_m"], -1) for b in b_m["liste"]] == [1000, 2000] and b_m["liste"][1]["puissance"] >= 299)
 
 
+# Les mêmes blocs pour Claude (courbe_activite), quelle que soit la montre
+def _avec_cadence(details, cle="directRunCadence"):
+    n = len(details["metricDescriptors"])
+    return {"metricDescriptors": [*details["metricDescriptors"], {"key": cle, "metricsIndex": n}],
+            "activityDetailMetrics": [{"metrics": [*p["metrics"], 170 if "Run" in cle else 85]} for p in details["activityDetailMetrics"]]}
+
+
+bc = carte.blocs_coach(_cote_repetee(40, 5), False, True)
+verifier("coach : 5 bosses chiffrées, récupération et tiers", bc["nombre"] == 5 and len(bc["liste"]) == 5
+         and all(abs(b["vam"] - 864) < 15 and b["allure"] == "5:33" and b["vap"].startswith("4:") and b["fc_depart"] == 160
+                 and len(b["par_tiers"]["vam"]) == 3 for b in bc["liste"])
+         and 200 < bc["liste"][0]["recuperation_s"] < 260 and "recuperation_s" not in bc["liste"][-1])
+verifier("coach : évolution du premier au dernier", abs(bc["premier_au_dernier"]["vam_pct"]) < 2 and bc["premier_au_dernier"]["fc_bpm"] == 0)
+bv = carte.blocs_coach(_cote_repetee(40, 5), True, False)
+verifier("coach : à vélo, vitesse et watts, sans VAP", bv["liste"][0]["vitesse_kmh"] == 10.8 and bv["liste"][0]["puissance"] >= 295 and "vap" not in bv["liste"][0])
+verifier("coach : pas de bosse, rien à dire", carte.blocs_coach(_cote_repetee(12, 2), False, True) is None)
+bp = carte.blocs_coach(sortie, False, True, [[0, 300], [400, 700]])
+verifier("coach : fraction sur le plat, allure par tiers et pas de VAM", "vam" not in bp["liste"][0] and len(bp["liste"][0]["par_tiers"]["allure"]) == 3)
+
+
+class _BaseCoach:
+    def __init__(self, series): self.series = series
+    def lire_serie(self, uid, ident): return self.series.get(ident)
+    def ecrire_serie(self, uid, ident, contenu): self.series[ident] = contenu
+    def lire_etat(self, uid): return {}
+
+
+_z = lambda x: gzip.compress(json.dumps(x).encode())
+from garmin import Garmins as _GC  # noqa: E402
+_interdit = lambda *a: (_ for _ in ()).throw(AssertionError("Garmin appelé"))
+for _source in ("polar-1", "fichier-ab", "intervals-i5"):
+    _g = _GC.__new__(_GC)
+    _g.base, _g.appeler = _BaseCoach({_source: _z(_avec_cadence(_cote_repetee(40, 5)))}), _interdit
+    _c = _g.courbe("u", _source)
+    verifier(f"coach : bosses dans courbe_activite pour {_source}", _c.get("bosses_et_blocs", {}).get("nombre") == 5 and "vap" in _c["bosses_et_blocs"]["liste"][0])
+_g.base.series["intervals-i5.tours"] = _z([[0, 300], [900, 1200]])
+verifier("coach : tours gardés à l'import lus sans Garmin", _g.courbe("u", "intervals-i5")["bosses_et_blocs"]["source"].startswith("blocs d'effort"))
+_g.traceurs = {"intervals": lambda uid, ident: [[0, 45.0, 6.0], [5000, 45.1, 6.0]]}
+verifier("carte : tracé d'une autre source, gardé à la première ouverture", _g.carte("u", "intervals-i5", "trail")["gps"] and "intervals-i5.gps" in _g.base.series)
+_g.traceurs = {"polar": _interdit}
+_g.base.series["polar-9"] = _z(_cote_repetee(40, 5))
+_c9 = _g.carte("u", "polar-9", "trail")
+verifier("carte : Polar ne donne plus le tracé, profil et blocs quand même", _c9["trace_manque"] == "source" and len(_c9["blocs"]["liste"]) == 5 and "polar-9.gps" not in _g.base.series)
+polar.requests.request = _faux_request
+try:
+    _pos = _p.positions("u", "polar-1")
+finally:
+    polar.requests.request = _vrai_request
+verifier("carte : tracé Polar lu dans le vrai fichier FIT", len(_pos) > 100 and abs(_pos[0][1] - 57.38) < 0.1 and abs(_pos[0][2] + 4.43) < 0.1 and _pos[-1][0] > 4000)
+import intervals as _iv  # noqa: E402
+verifier("carte : tracé intervals.icu, deux formes", _iv.vers_positions([{"type": "distance", "data": [0, 10]}, {"type": "latlng", "data": [45.0, 45.1], "data2": [6.0, 6.1]}])
+         == _iv.vers_positions([{"type": "distance", "data": [0, 10]}, {"type": "latlng", "data": [[45.0, 6.0], [45.1, 6.1]]}]) == [[0, 45.0, 6.0], [10, 45.1, 6.1]])
+
+
 class _BaseSeries:
     def __init__(self):
         self.series = {}

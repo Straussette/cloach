@@ -34,6 +34,7 @@ import requests
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+import carte
 from donnees import Supabase
 from polar import SPORTS_PAR_ID, secondes, sport_cloach
 
@@ -64,11 +65,17 @@ def _distance_gps(points: list[dict[str, Any]]) -> None:
             p["dist"] = total
 
 
+def _degres(v: Any) -> float | None:
+    """Coordonnée FIT (demi-cercles : 2^31 pour 180°) en degrés."""
+    return v * 180 / 2 ** 31 if isinstance(v, (int, float)) else None
+
+
 def lire_fit(contenu: bytes) -> dict[str, Any] | None:
     import fitdecode
 
     session: dict[str, Any] = {}
     points: list[dict[str, Any]] = []
+    tours: list[dict[str, Any]] = []
     decalage = None
     debut = None
     with fitdecode.FitReader(io.BytesIO(contenu), check_crc=fitdecode.CrcCheck.DISABLED) as lecteur:
@@ -78,6 +85,10 @@ def lire_fit(contenu: bytes) -> dict[str, Any] | None:
             v = {c.name: c.value for c in trame.fields if c.value is not None}
             if trame.name == "session" and not session:
                 session = v
+            elif trame.name == "lap":  # même forme que les tours Garmin, pour carte.tours_effort()
+                intensite = {4: "RECOVERY", 5: "INTERVAL"}.get(v.get("intensity"), str(v.get("intensity") or "").upper())
+                tours.append({"intensityType": intensite, "distance": v.get("total_distance"),
+                              "duration": v.get("total_timer_time"), "wktStepIndex": v.get("wkt_step_index")})
             elif trame.name == "activity" and v.get("local_timestamp") and isinstance(v.get("timestamp"), datetime):
                 local = v["local_timestamp"]
                 if isinstance(local, (int, float)):  # secondes depuis l'époque FIT (31/12/1989)
@@ -89,7 +100,8 @@ def lire_fit(contenu: bytes) -> dict[str, Any] | None:
                 debut = debut or ts
                 alt = v.get("enhanced_altitude", v.get("altitude"))
                 points.append(_point((ts - debut).total_seconds(), v.get("distance"), alt, v.get("heart_rate"),
-                                     v.get("power"), v.get("cadence")))
+                                     v.get("power"), v.get("cadence"), _degres(v.get("position_lat")),
+                                     _degres(v.get("position_long"))))
     depart = session.get("start_time") or debut
     if not isinstance(depart, datetime):
         return None
@@ -97,6 +109,7 @@ def lire_fit(contenu: bytes) -> dict[str, Any] | None:
     sport = str(session.get("sport") or "")
     sous = str(session.get("sub_sport") or "")
     return {"debut": depart, "sport_brut": f"{sport} {sous}".strip(), "points": points,
+            "tours": carte.tours_effort({"lapDTOs": tours}),
             "duree_s": session.get("total_timer_time") or session.get("total_elapsed_time"),
             "distance_m": session.get("total_distance"), "denivele_m": session.get("total_ascent"),
             "fc_moy": session.get("avg_heart_rate"), "fc_max": session.get("max_heart_rate"),
@@ -464,6 +477,15 @@ def vers_details(lu: dict[str, Any], velo: bool) -> dict[str, Any] | None:
             "activityDetailMetrics": [{"metrics": [p["dist"], p["alt"], p["t"], p["fc"], p["w"], p["cad"]]} for p in pts]}
 
 
+def positions(points: list[dict[str, Any]]) -> list[list[float]]:
+    """[distance (m), latitude, longitude] le long de la sortie, comme carte.positions pour Garmin."""
+    lus: list[list[float]] = []
+    for p in points:
+        if None not in (p["dist"], p["lat"], p["lon"]) and (p["lat"] or p["lon"]) and (not lus or p["dist"] > lus[-1][0]):
+            lus.append([round(p["dist"], 1), round(p["lat"], 6), round(p["lon"], 6)])
+    return lus if len(lus) >= 2 else []
+
+
 def doublon(nouvelle: dict[str, Any], existantes: list[dict[str, Any]]) -> bool:
     """Même sortie déjà là (API Polar, Garmin, import précédent) : même famille de sport, début à 3 min près."""
     try:
@@ -499,6 +521,7 @@ class Fichiers:
     def importer_sorties(self, uid: str, sorties: Iterable[tuple[str, bytes]]) -> dict[str, Any]:
         # Une sortie à la fois : seuls la ligne d'activité et le profil compressé restent en mémoire (Render en a peu)
         activites = []
+        tours: dict[str, list[list[float]]] = {}  # blocs d'effort marqués par la montre (fichiers FIT)
         illisibles = 0
         for nom_f, brut in sorties:
             lu = lire_fichier(nom_f, brut)
@@ -508,6 +531,8 @@ class Fichiers:
                 continue
             a = vers_activite(lu, nom_f)
             details = vers_details(lu, a["sport"] == "velo")
+            if lu.get("tours"):
+                tours[a["id"]] = lu["tours"]
             del lu
             activites.append((a, gzip.compress(json.dumps(details, separators=(",", ":")).encode()) if details else None))
         if not activites:
@@ -528,6 +553,8 @@ class Fichiers:
                 try:
                     self.base.ecrire_serie(uid, a["id"], serie)
                     ecrits.append((a["id"], a["sport"]))
+                    if a["id"] in tours:
+                        self.base.ecrire_serie(uid, f"{a['id']}.tours", gzip.compress(json.dumps(tours[a["id"]]).encode()))
                 except Exception as e:
                     print(f"Profil de {a['id']} : {type(e).__name__} : {e}", flush=True)
         return {"importees": len(nouvelles), "doublons": len(activites) - len(nouvelles), "illisibles": illisibles,

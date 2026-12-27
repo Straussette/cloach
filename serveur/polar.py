@@ -281,9 +281,22 @@ class Polars:
                 self._denivele_lu.add(a["id"])
                 continue
             self.base.ecrire_serie(uid, a["id"], gzip.compress(json.dumps(details, separators=(",", ":")).encode()))
+            if lu.get("tours"):  # blocs d'effort marqués par la montre
+                self.base.ecrire_serie(uid, f"{a['id']}.tours", gzip.compress(json.dumps(lu["tours"]).encode()))
             if self.analyser and a["sport"] in ("course", "trail", "velo"):  # VAP et analyse par terrain, depuis ce profil
                 self.analyser(uid, a["id"], "velo" if a["sport"] == "velo" else None)
         return faits
+
+    def positions(self, uid: str, ident: str) -> list[list[float]]:
+        """Tracé GPS d'une sortie [distance, latitude, longitude], relu dans son fichier FIT à l'ouverture de la
+        carte (Polar ne donne plus les fichiers de plus de 30 jours : erreur)."""
+        from fichiers import lire_fit, positions
+        r = requests.request("GET", f"{API}/exercises/{ident.removeprefix('polar-')}/fit", timeout=30,
+                             headers={"Authorization": f"Bearer {self._jetons(uid)['access_token']}", "Accept": "*/*"})
+        lu = lire_fit(r.content) if r.status_code == 200 and r.content else None
+        if not lu:
+            raise RuntimeError(f"Polar ne donne pas le fichier de cette sortie ({r.status_code})")
+        return positions(lu["points"])
 
     def importer(self, uid: str, debut: date, fin: date) -> dict[str, Any]:
         """Copie dans la table activites les sorties Polar entre deux dates incluses. Lit la liste des 30 derniers

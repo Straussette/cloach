@@ -136,8 +136,9 @@ def _mesures(s: dict[str, list[Any]], debut: int, fin: int, mouvement: list[floa
     return resultat
 
 
-def _reperer(lisse: list[float], dist: list[float]) -> list[tuple[int, int]]:
-    """Début et fin des montées d'au moins MONTEE_MIN_M de dénivelé et de plus de PLAT_PCT de pente
+def _reperer(lisse: list[float], dist: list[float], mini: float = MONTEE_MIN_M,
+             pente_min: float = PLAT_PCT) -> list[tuple[int, int]]:
+    """Début et fin des montées d'au moins `mini` mètres de dénivelé et de plus de `pente_min` % de pente
     moyenne, en tolérant de courts replats (pour les descentes : altitude changée de signe)."""
     trouvees: list[tuple[int, int]] = []
     bas = haut = 0
@@ -145,15 +146,15 @@ def _reperer(lisse: list[float], dist: list[float]) -> list[tuple[int, int]]:
         if lisse[i] >= lisse[haut]:
             haut = i
         elif lisse[haut] - lisse[i] > TOLERANCE_M:
-            if lisse[haut] - lisse[bas] >= MONTEE_MIN_M:
+            if lisse[haut] - lisse[bas] >= mini:
                 trouvees.append((bas, haut))
             bas = haut = i
         elif lisse[i] < lisse[bas]:
             bas = haut = i
-    if lisse[haut] - lisse[bas] >= MONTEE_MIN_M:
+    if lisse[haut] - lisse[bas] >= mini:
         trouvees.append((bas, haut))
     return [(a, b) for a, b in trouvees
-            if dist[b] > dist[a] and (lisse[b] - lisse[a]) / (dist[b] - dist[a]) * 100 > PLAT_PCT]
+            if dist[b] > dist[a] and (lisse[b] - lisse[a]) / (dist[b] - dist[a]) * 100 > pente_min]
 
 
 def version(sport: str | None) -> int:

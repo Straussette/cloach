@@ -1,9 +1,11 @@
 """Carte et profil altimétrique d'une sortie, pour l'app : points réguliers le long du parcours (distance,
 altitude lissée, position GPS si elle est connue) et place des meilleurs efforts en montée, retrouvés avec le même
-calcul que l'analyse par terrain (terrains.py) : ce sont les valeurs des records, avec en plus l'endroit.
+calcul que l'analyse par terrain (terrains.py) : ce sont les valeurs des records, avec en plus l'endroit. Et les
+blocs de la séance un par un (côtes répétées, fractions).
 Fonctions pures, testables sans réseau.
 """
 
+import statistics
 from bisect import bisect_left
 from typing import Any
 
@@ -12,6 +14,12 @@ import trace_gps
 
 POINTS_CARTE = 700       # points envoyés à l'app, au plus
 MESURES_EFFORT = {"vam": "vam", "vitesse_vap": "vap", "vitesse": "vitesse", "puissance": "puissance"}  # nom dans terrains.py → nom dans l'app
+
+
+COTE_COURTE_M = 8.0      # dénivelé minimal d'une côte, pour une séance de côtes courtes
+MARGE_COTE_M = 1.0       # en deçà, on est encore au pied de la côte, ou déjà en haut
+PENTE_COURTE = 4.0       # et sa pente moyenne minimale (%)
+POINTS_BLOC = 80         # points du profil d'un bloc, au plus
 
 
 # ---------- Position le long du parcours ----------
@@ -97,10 +105,79 @@ def efforts_montee(p: dict[str, Any], a_pied: bool) -> dict[str, dict[str, Any]]
     return resultat
 
 
+# ---------- Blocs de la séance ----------
+
+def tours_effort(splits: dict[str, Any]) -> list[list[float]]:
+    """[début, fin] (m) des blocs d'effort d'un entraînement structuré, d'après les tours de la montre. Vide si les
+    tours ne séparent pas efforts et récupérations (tours automatiques, sortie libre). Un bloc coupé par un tour
+    automatique (même étape de l'entraînement) est recollé ; les accélérations d'échauffement, bien plus courtes que
+    les autres blocs, sont écartées."""
+    blocs: list[list[float]] = []
+    durees: list[float] = []
+    recup, cumul, precedente = False, 0.0, None
+    for t in splits.get("lapDTOs") or []:
+        fin = cumul + float(t.get("distance") or 0)
+        etape = t.get("wktStepIndex")
+        effort = t.get("intensityType") in ("ACTIVE", "INTERVAL") and etape is not None
+        recup = recup or t.get("intensityType") in ("RECOVERY", "REST")
+        if effort and fin > cumul:
+            if blocs and precedente == etape:
+                blocs[-1][1] = round(fin, 1)
+                durees[-1] += float(t.get("duration") or 0)
+            else:
+                blocs.append([round(cumul, 1), round(fin, 1)])
+                durees.append(float(t.get("duration") or 0))
+        precedente = etape if effort else None
+        cumul = fin
+    if not recup or len(blocs) < 2:
+        return []
+    mini = statistics.median(durees) / 4
+    return [b for b, duree in zip(blocs, durees) if duree >= mini]
+
+
+def _resserrer(lisse: list[float], debut: int, fin: int) -> tuple[int, int]:
+    """La côte sans le plat à son pied ni à son sommet, qui fausserait son temps et sa VAM : du dernier point encore
+    au niveau du pied au premier point au niveau du sommet, à MARGE_COTE_M près."""
+    pied, sommet = lisse[debut] + MARGE_COTE_M, lisse[fin] - MARGE_COTE_M
+    arrivee = next(i for i in range(debut, fin + 1) if lisse[i] >= sommet)
+    depart = next(i for i in range(arrivee, debut - 1, -1) if lisse[i] <= pied)
+    return depart, arrivee
+
+
+def _cotes(lisse: list[float], dist: list[float]) -> list[tuple[int, int]]:
+    """Les montées de la sortie ; à défaut, les côtes courtes si elles se répètent (au moins 3)."""
+    montees = [_resserrer(lisse, a, b) for a, b in terrains._reperer(lisse, dist)]
+    if len(montees) < 2:
+        courtes = [_resserrer(lisse, a, b) for a, b in terrains._reperer(lisse, dist, COTE_COURTE_M, 0.0)]
+        courtes = [(a, b) for a, b in courtes if dist[b] > dist[a] and (lisse[b] - lisse[a]) / (dist[b] - dist[a]) * 100 >= PENTE_COURTE]
+        if len(courtes) >= 3:
+            return courtes
+    return montees
+
+
+def blocs(p: dict[str, Any], a_pied: bool, tours: list[list[float]] | None = None) -> dict[str, Any]:
+    """{ source: montre | relief, liste: [portion + profil [[distance, altitude]]] }, dans l'ordre de la sortie."""
+    dist, lisse = p["s"]["dist"], p["lisse"]
+    if tours:
+        places = [(bisect_left(dist, a), min(bisect_left(dist, b), len(dist) - 1)) for a, b in tours]
+    else:
+        places = _cotes(lisse, dist)
+    liste = []
+    for debut, fin in places:
+        portion = _portion(p, debut, fin, a_pied) if debut < fin else None
+        if not portion:
+            continue
+        pas = max(1, -(-(fin - debut) // (POINTS_BLOC - 1)))
+        portion["profil"] = [[round(dist[i], 1), round(lisse[i], 1)] for i in [*range(debut, fin, pas), fin]]
+        liste.append(portion)
+    return {"source": "montre" if tours else "relief", "liste": liste}
+
+
 # ---------- Réponse pour l'app ----------
 
-def construire(details: dict[str, Any], trace: list[list[float]], sport: str | None) -> dict[str, Any]:
-    """{ distance_m, format, points: [[distance, altitude, latitude, longitude]], efforts }, ou { indisponible }."""
+def construire(details: dict[str, Any], trace: list[list[float]], sport: str | None,
+               tours: list[list[float]] | None = None) -> dict[str, Any]:
+    """{ distance_m, format, points: [[distance, altitude, latitude, longitude]], efforts, blocs }, ou { indisponible }."""
     p = terrains.preparer(details, sport == "velo")
     if not p or p["s"]["dist"][-1] <= p["s"]["dist"][0]:
         return {"indisponible": "Pas de profil détaillé pour cette sortie."}
@@ -117,4 +194,5 @@ def construire(details: dict[str, Any], trace: list[list[float]], sport: str | N
         lat, lon = _position(trace, dists, dist[i]) if len(trace) >= 2 else (None, None)
         points.append([round(dist[i]), round(lisse[i], 1), lat, lon])
     return {"distance_m": round(dist[-1]), "format": ["distance_m", "altitude_m", "lat", "lon"], "points": points,
-            "gps": len(trace) >= 2, "efforts": efforts_montee(p, sport in ("course", "trail"))}
+            "gps": len(trace) >= 2, "efforts": efforts_montee(p, sport in ("course", "trail")),
+            "blocs": blocs(p, sport in ("course", "trail"), tours)}

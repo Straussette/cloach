@@ -413,6 +413,35 @@ poly_c = {**_sortie(False), "geoPolylineDTO": {"polyline": [{"lat": 45 + i / 100
 verifier("carte : à défaut, tracé ramené à la distance de la montre", abs(carte.positions(poly_c)[-1][0] - 4000) < 5)
 
 
+def _cote_repetee(gain: float, n: int) -> dict:
+    """n côtes à 8 % de `gain` mètres, redescendues, avec 200 m de plat entre elles ; un point par seconde."""
+    d, alt, t, lignes = 0.0, 100.0, 0, []
+    for _ in range(n):
+        for pente, longueur, v in ((0, 200, 3.0), (0.08, gain / 0.08, 3.0), (-0.08, gain / 0.08, 3.0)):
+            for _ in range(round(longueur / v)):
+                lignes.append({"metrics": [d, alt, t, 300 if pente > 0 else 200, 160]})
+                d, alt, t = d + v, alt + v * pente, t + 1
+    cles = ["sumDistance", "directElevation", "sumElapsedDuration", "directPower", "directHeartRate"]
+    return {"metricDescriptors": [{"key": k, "metricsIndex": i} for i, k in enumerate(cles)], "activityDetailMetrics": lignes}
+
+
+b_40 = carte.construire(_cote_repetee(40, 5), [], "trail")["blocs"]
+verifier("blocs : 5 côtes répétées, une par une", b_40["source"] == "relief" and len(b_40["liste"]) == 5
+         and all(abs(b["duree_s"] - 167) < 12 and abs(b["denivele_m"] - 40) <= 3 and abs(b["vam"] - 864) < 15 and b["vap_min_km"] < 5.55 for b in b_40["liste"]))
+verifier("blocs : profil de chaque côte, du pied au sommet", all(2 < len(b["profil"]) <= carte.POINTS_BLOC and b["profil"][-1][1] - b["profil"][0][1] > 35 for b in b_40["liste"]))
+verifier("blocs : côtes courtes répétées reconnues", len(carte.construire(_cote_repetee(12, 6), [], "course")["blocs"]["liste"]) == 6)
+verifier("blocs : deux petites bosses ne font pas une séance de côtes", carte.construire(_cote_repetee(12, 2), [], "course")["blocs"]["liste"] == [])
+_tour = lambda type_, m, etape=None: {"intensityType": type_, "distance": m, "wktStepIndex": etape}
+_seance = {"lapDTOs": [_tour("WARMUP", 500, 0), _tour("ACTIVE", 300, 1), _tour("RECOVERY", 100, 2), _tour("ACTIVE", 300, 1), _tour("ACTIVE", 200, 1), _tour("RECOVERY", 100, 2), _tour("COOLDOWN", 500, 4)]}
+verifier("tours : blocs d'effort, tour automatique recollé", carte.tours_effort(_seance) == [[500, 800], [900, 1400]])
+_vraie = [("WARMUP", 2505, 900, 0)] + [("ACTIVE", 80, 20, 1), ("RECOVERY", 90, 40, 2)] * 3 + [("ACTIVE", 550, 150, 4), ("RECOVERY", 450, 170, 5)] * 6 + [("COOLDOWN", 1000, 340, 7)]
+_blocs = carte.tours_effort({"lapDTOs": [{"intensityType": i, "distance": d, "duration": t, "wktStepIndex": e} for i, d, t, e in _vraie]})
+verifier("tours : 6 blocs, sans les 3 accélérations d'échauffement", len(_blocs) == 6 and _blocs[0] == [3015, 3565])
+verifier("tours : une sortie libre n'a pas de blocs", carte.tours_effort({"lapDTOs": [_tour("ACTIVE", 1000), _tour("ACTIVE", 1000)]}) == [] and carte.tours_effort({}) == [])
+b_m = carte.construire(sortie, trace, "trail", [[1000, 1500], [2000, 2400]])["blocs"]
+verifier("blocs : ceux de la montre priment", b_m["source"] == "montre" and [round(b["de_m"], -1) for b in b_m["liste"]] == [1000, 2000] and b_m["liste"][1]["puissance"] >= 299)
+
+
 class _BaseSeries:
     def __init__(self):
         self.series = {}
@@ -427,9 +456,9 @@ class _BaseSeries:
 import garmin as _gm  # noqa: E402
 _gc = _gm.Garmins(_BaseSeries(), set())
 _appels = []
-_gc.appeler = lambda uid, nom, *args: _appels.append(args) or sortie
+_gc.appeler = lambda uid, nom, *args: _appels.append(nom) or (_seance if nom == "get_activity_splits" else sortie)
 _v1, _v2 = _gc.carte("u1", "123", "trail"), _gc.carte("u1", "123", "trail")
-verifier("carte : tracé gardé, plus d'appel à Garmin ensuite", _v1 == _v2 and _v1["gps"] and len(_appels) == 2 and ("u1", "123.gps") in _gc.base.series)
+verifier("carte : tracé gardé, plus d'appel à Garmin ensuite", _v1 == _v2 and _v1["gps"] and sorted(_appels) == ["get_activity_details", "get_activity_details", "get_activity_splits"] and _v1["blocs"]["source"] == "montre" and ("u1", "123.gps") in _gc.base.series)
 verifier("carte : la copie du profil reste sans coordonnées", b"directLatitude" not in __import__("gzip").decompress(_gc.base.series[("u1", "123")]))
 
 

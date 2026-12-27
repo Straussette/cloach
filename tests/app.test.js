@@ -79,7 +79,8 @@ const PARCOURS = Array.from({ length: 401 }, (_, i) => {
   return [d, d < 2000 ? 500 : d < 5000 ? 500 + (d - 2000) / 10 : Math.max(500, 800 - (d - 5000) / 12), 45.2 + 0.02 * Math.sin(d / 1600), 6.4 + 0.03 * Math.cos(d / 1600)];
 });
 const portion = (de, a, duree) => ({ de_m: de, a_m: a, duree_s: duree, denivele_m: Math.round((a - de) / 10), pente: 10, vam: 1080, vitesse: 3, vap_min_km: 3.72, puissance: 310, fc: 165, fc_max: 172 });
-const CARTE = { distance_m: 10000, format: ['distance_m', 'altitude_m', 'lat', 'lon'], points: PARCOURS, gps: true,
+const bloc = (de, a, duree, fc) => ({ ...portion(de, a, duree), vam: Math.round((a - de) * 360 / duree), fc, fc_max: fc + 6, profil: Array.from({ length: 21 }, (_, i) => [de + (a - de) * i / 20, 500 + (de - 2000 + (a - de) * i / 20) / 10]) });
+const CARTE = { distance_m: 10000, blocs: { source: 'relief', liste: [bloc(2000, 2600, 190, 158), bloc(3000, 3600, 185, 163), bloc(4000, 4600, 180, 167)] }, format: ['distance_m', 'altitude_m', 'lat', 'lon'], points: PARCOURS, gps: true,
   efforts: { vam: { 60: portion(2500, 2680, 60), 300: portion(3000, 3900, 300) }, vap: { 60: portion(4000, 4180, 60), 300: portion(4000, 4900, 300) }, vitesse: { 300: portion(3100, 4000, 300) }, puissance: { 60: portion(2100, 2280, 60) } } };
 // Analyses par terrain d'un trail et d'une sortie vélo, telles que l'app les lit (colonnes de activites.terrains)
 const TERRAINS = ['trail', 'velo'].map((sport, i) => ({ id: String(1001 + i), jour: jour(-1 - i), nom: `Sortie ${1 + i}`, sport, type: sport === 'velo' ? 'road_biking' : 'running', v: 7, temps_s: 3600,
@@ -382,6 +383,18 @@ async function casParticuliers(navigateur, base) {
       await attendu('mesure sans cette durée : retour à toute la sortie', () => page.evaluate(() => !document.querySelector('#carteGps path.trace.effort') && document.querySelector('[data-duree-effort=""]').getAttribute('aria-pressed') === 'true'));
       await attendu('pas de défilement horizontal dans la fenêtre', () => page.$eval('#dlgCarte', (d) => d.scrollWidth <= d.clientWidth + 1));
       if (process.env.CAPTURES) { await page.click('#effortsCarte [data-mesure-effort="vam"]'); await page.screenshot({ path: `${process.env.CAPTURES}/carte-${theme}.png` }); await page.click('#effortsCarte [data-duree-effort="300"]'); await page.screenshot({ path: `${process.env.CAPTURES}/effort-${theme}.png` }); }
+      // Blocs de la séance : tableau, puis un bloc sur la carte avec son profil
+      await attendu('blocs : une ligne par montée, temps, VAM et VAP', () => page.$eval('#blocsCarte', (z) => z.querySelectorAll('tbody tr').length === 3 && /3:05.*60 m.*10 %.*1.168.*3:43.*163/.test(z.querySelector('[data-bloc="1"]').innerText.replace(/\s+/g, ' '))));
+      await page.click('#blocsCarte [data-bloc="1"]');
+      await attendu('bloc : surligné sur la carte, efforts désélectionnés', () => page.evaluate(() => !!document.querySelector('#carteGps path.trace.effort') && document.querySelector('[data-duree-effort=""]').getAttribute('aria-pressed') === 'true'));
+      await attendu('bloc : son profil seul, en mètres', () => page.$eval('#profilCarte svg', (s) => s.textContent.includes('600 m') && !s.textContent.includes(' km')));
+      await attendu('bloc : place et allure', () => page.$eval('#detailBloc', (e) => e.textContent.includes('Montée 2, du km 3 au km 3,6') && e.textContent.includes('5:33 /km')));
+      await page.$eval('#profilCarte input', (i) => { i.value = 3300; i.dispatchEvent(new Event('input')); });
+      await attendu('bloc : point du profil depuis le pied', () => page.$eval('#texteProfil', (e) => /À 300 m du pied · 630 m d'altitude · pente 10 %/.test(e.textContent)));
+      if (process.env.CAPTURES) { await page.$eval('#dlgCarte', (d) => { d.scrollTop = 130; }); await page.screenshot({ path: `${process.env.CAPTURES}/bloc-${theme}.png` }); }
+      await attendu('blocs : pas de défilement horizontal', () => page.$eval('#dlgCarte', (d) => d.scrollWidth <= d.clientWidth + 1));
+      await page.click('#blocsCarte [data-bloc="1"]');
+      await attendu('bloc touché à nouveau : toute la sortie', () => page.evaluate(() => !document.querySelector('#carteGps path.trace.effort') && document.querySelector('#profilCarte svg').textContent.includes('10 km')));
       await page.click('#btnCarteFermer');
       await attendu('fermeture : carte retirée', () => page.evaluate(() => !document.querySelector('#dlgCarte').open && !document.querySelector('#carteGps .leaflet-pane')));
       await page.click('#carteJour [data-carte]');

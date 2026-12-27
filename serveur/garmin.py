@@ -422,6 +422,24 @@ class Garmins:
                 print(f"Copie du tracé {ident} : {type(e).__name__} : {e}", flush=True)
         return trace
 
+    def tours_effort(self, uid: str, ident: str) -> list[list[float]]:
+        """Blocs d'effort marqués par la montre (carte.tours_effort), gardés comme le tracé
+        (series/<uid>/<id>.tours.json.gz). Vide si Garmin ne répond pas : les montées prennent le relais."""
+        if not ident.isdigit():
+            return []
+        try:
+            brut = self.base.lire_serie(uid, f"{ident}.tours")
+            if brut:
+                return json.loads(gzip.decompress(brut))
+            splits = self.appeler(uid, "get_activity_splits", ident) or {}
+            blocs = carte.tours_effort(splits)
+            if splits.get("lapDTOs"):
+                self.base.ecrire_serie(uid, f"{ident}.tours", gzip.compress(json.dumps(blocs).encode()))
+            return blocs
+        except Exception as e:
+            print(f"Tours {ident} : {type(e).__name__} : {e}", flush=True)
+            return []
+
     def carte(self, uid: str, id_activite: str, sport: str | None = None) -> dict[str, Any]:
         """Carte et profil d'une sortie pour l'app. Le profil reste disponible si Garmin ne donne pas le tracé."""
         ident = _ident(id_activite)
@@ -434,7 +452,7 @@ class Garmins:
         except Exception as e:
             print(f"Tracé {ident} : {type(e).__name__} : {e}", flush=True)
             manque = "garmin"
-        return {**carte.construire(details, trace, sport), **({"trace_manque": manque} if manque else {})}
+        return {**carte.construire(details, trace, sport, self.tours_effort(uid, ident)), **({"trace_manque": manque} if manque else {})}
 
     def courbe(self, uid: str, id_activite: str, de_min: float | None = None, a_min: float | None = None) -> dict[str, Any]:
         """Courbe d'une sortie (FC, allure ou vitesse, puissance, altitude), temps dans chaque zone de FC de

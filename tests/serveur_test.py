@@ -405,6 +405,7 @@ records = _ter.analyser(sortie, "course")["efforts"]["montee"]
 verifier("carte : mêmes valeurs que les records", all(abs(vue["efforts"]["vam"][d]["vam"] - m["vam"]) <= 1 for d, m in records.items())
          and all(abs(60 / vue["efforts"]["vap"][d]["vap_min_km"] - m["vitesse_vap"] * 3.6) < 0.1 for d, m in records.items()))
 verifier("carte : pas de VAP à vélo ni à ski", "vap" not in carte.construire(sortie, trace, "velo")["efforts"] and "vap" not in carte.construire(sortie, trace, "ski_rando")["efforts"])
+verifier("carte : allure et puissance placées aussi, mêmes valeurs que les records", all(abs(vue["efforts"][m][d][m] - r[m]) <= 1e-3 * r[m] + 0.001 for d, r in records.items() for m in ("vitesse", "puissance")))
 sans = carte.construire(_sortie(False), carte.positions(_sortie(False)), "trail")
 verifier("carte : sans GPS, le profil seul", not sans["gps"] and sans["points"][5][2] is None and sans["efforts"]["vam"])
 verifier("carte : sans profil, indisponible", "indisponible" in carte.construire({}, [], "trail"))

@@ -11,7 +11,7 @@ import terrains
 import trace_gps
 
 POINTS_CARTE = 700       # points envoyés à l'app, au plus
-MESURES_EFFORT = {"vam": "vam", "vitesse_vap": "vap", "puissance": "puissance"}  # nom dans terrains.py → nom dans l'app
+MESURES_EFFORT = {"vam": "vam", "vitesse_vap": "vap", "vitesse": "vitesse", "puissance": "puissance"}  # nom dans terrains.py → nom dans l'app
 
 
 # ---------- Position le long du parcours ----------
@@ -84,7 +84,7 @@ def _portion(p: dict[str, Any], debut: int, fin: int, a_pied: bool) -> dict[str,
 
 
 def efforts_montee(p: dict[str, Any], a_pied: bool) -> dict[str, dict[str, Any]]:
-    """{ vam | vap | puissance: { "<secondes>": portion } } : où ont été tenus les meilleurs efforts en montée."""
+    """{ vam | vap | vitesse | puissance: { "<secondes>": portion } } : où ont été tenus les meilleurs efforts en montée."""
     places: dict[str, dict[str, tuple[int, int]]] = {}
     terrains._meilleurs_efforts(p["s"], p["lisse"], p["mouvement"], terrains._reperer(p["lisse"], p["s"]["dist"]),
                                 coef=p["coef"] if a_pied else None, places=places)

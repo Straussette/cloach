@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icones/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icones/icone-192.png">
 <link rel="manifest" href="manifest.json">
-<meta name="app-version" content="2026-12-27.1">
+<meta name="app-version" content="2026-12-27.2">
 <title>Cloach</title>
 <style>
   /* ---------- Couleurs (clair / sombre) ---------- */
@@ -835,6 +835,7 @@
   <div class="corps-carte">
     <div class="tete-carte"><div><h2 id="titreCarte" style="margin:0"></h2><div class="muted petit" id="metaCarte"></div></div>
       <button class="btn discret" type="button" id="btnCarteFermer">Fermer</button></div>
+    <button type="button" class="lien-carte" id="btnCarteJour" style="padding:0" hidden>📅 Voir la sortie dans le Calendrier ›</button>
     <p class="statut" id="statutCarte" role="status"></p>
     <div class="carte-gps" id="carteGps" role="region" aria-label="Carte de la sortie" hidden></div>
     <div id="profilCarte"></div>
@@ -1811,18 +1812,24 @@ function morceauxPente(points) {
 const MESURES_CARTE = {
   vam: ['VAM', (e) => `${nombre(e.vam)} m/h`],
   vap: ['VAP', (e) => `VAP ${formatAllure(e.vap_min_km)}`],
+  vitesse: ['Allure', (e) => allureEffort(e)],
   puissance: ['Puissance', (e) => `${nombre(e.puissance)} W`],
 };
+const nomMesureCarte = (m) => (m === 'vitesse' && vueCarte?.a.sport === 'velo' ? 'Vitesse' : MESURES_CARTE[m][0]);
+const allureEffort = (e) => (['course', 'trail'].includes(vueCarte?.a.sport) ? formatAllure(1000 / 60 / e.vitesse) : `${nombre(e.vitesse * 3.6, 1)} km/h`);
 const dureeEffort = (s) => (s < 60 ? `${s} s` : s < 3600 ? `${s / 60} min` : `${s / 3600} h`);
 const cartesLues = new Map(); // le temps de la page seulement : aucun tracé gardé sur l'appareil
 let vueCarte = null;
 const effortChoisi = () => vueCarte?.d?.efforts?.[vueCarte.mesure]?.[vueCarte.duree] || null;
 
-async function ouvrirCarte(id) {
+// effort = { mesure, duree } : la portion à surligner dès l'ouverture (record touché dans « Selon le relief »)
+async function ouvrirCarte(id, effort = null) {
   const a = activites.find((x) => x.id === id);
   if (!a) return;
   fermerCarte();
   const v = vueCarte = { a, mesure: 'vam', duree: null, position: null };
+  $('#btnCarteJour').hidden = !effort;
+  $('#btnCarteJour').onclick = () => { $('#dlgCarte').close(); ouvrirJour(a.jour); };
   $('#titreCarte').textContent = a.nom || SPORTS[a.sport]?.nom || 'Sortie';
   $('#metaCarte').textContent = [dateLisible(a.jour, false), `${nombre(Number(a.distance_km), 1)} km`, a.denivele_m ? `${nombre(Number(a.denivele_m))} m D+` : ''].filter(Boolean).join(' · ');
   statut($('#statutCarte'), 'Lecture du parcours… (jusqu\'à 30 secondes si le serveur dormait)');
@@ -1835,6 +1842,7 @@ async function ouvrirCarte(id) {
     if (!d.trace_manque) cartesLues.set(id, d);
     v.d = d;
     v.mesure = Object.keys(MESURES_CARTE).find((m) => d.efforts?.[m]) || 'vam';
+    if (d.efforts?.[effort?.mesure]?.[effort.duree]) Object.assign(v, effort);
     v.morceaux = morceauxPente(d.points);
     statut($('#statutCarte'), d.gps ? '' : d.trace_manque === 'expire' ? 'Carte indisponible : ta connexion à Garmin a expiré. Rebranche-la dans le Profil.'
       : d.trace_manque ? 'Garmin ne donne pas la carte pour le moment : réessaie plus tard. Voici le profil.'
@@ -1857,7 +1865,10 @@ function fermerCarte() {
 }
 $('#btnCarteFermer').onclick = () => $('#dlgCarte').close();
 $('#dlgCarte').addEventListener('close', fermerCarte);
-document.addEventListener('click', (e) => { const b = e.target.closest('[data-carte]'); if (b) ouvrirCarte(b.dataset.carte); });
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-carte]');
+  if (b) ouvrirCarte(b.dataset.carte, b.dataset.dureeRecord ? { mesure: b.dataset.mesureRecord, duree: b.dataset.dureeRecord } : null);
+});
 
 const latLon = (points) => points.map((p) => [p[2], p[3]]);
 function creerCarte() {
@@ -1872,7 +1883,7 @@ function creerCarte() {
   L.control.layers(Object.fromEntries(Object.entries(fonds).map(([k, f]) => [FONDS_CARTE[k].nom, f]))).addTo(carte);
   boite.querySelector('.leaflet-control-layers-toggle').title = 'Fond de carte';
   carte.fitBounds(latLon(d.points), { padding: [20, 20], animate: false });
-  dessinerTrace();
+  dessinerTrace(!!effortChoisi());
 }
 // Sans effort choisi, le tracé prend les couleurs de la pente ; avec un effort, il s'efface derrière la portion
 function dessinerTrace(cadrer = false) {
@@ -1948,9 +1959,9 @@ function dessinerEfforts() {
   const puce = (attribut, valeur, texte, actif) => `<button type="button" class="puce ${actif ? 'actif' : ''}" aria-pressed="${actif}" ${attribut}="${valeur}">${texte}</button>`;
   const e = effortChoisi();
   zone.innerHTML = `<h3 style="margin-bottom:8px">Meilleurs efforts en montée</h3>
-    ${mesures.length > 1 ? `<div class="puces compactes" style="margin-bottom:8px">${mesures.map((m) => puce('data-mesure-effort', m, MESURES_CARTE[m][0], m === mesure)).join('')}</div>` : ''}
+    ${mesures.length > 1 ? `<div class="puces compactes" style="margin-bottom:8px">${mesures.map((m) => puce('data-mesure-effort', m, nomMesureCarte(m), m === mesure)).join('')}</div>` : ''}
     <div class="puces defile">${puce('data-duree-effort', '', 'Toute la sortie', !e)}${Object.keys(d.efforts[mesure]).sort((a, b) => a - b).map((s) => puce('data-duree-effort', s, dureeEffort(Number(s)), s === duree)).join('')}</div>
-    <p class="petit" id="detailEffort" style="margin:8px 0 0">${e ? `<b>${esc(MESURES_CARTE[mesure][1](e))}</b> pendant ${dureeEffort(Number(duree))}, du km ${nombre((e.de_m - d.points[0][0]) / 1000, 2)} au km ${nombre((e.a_m - d.points[0][0]) / 1000, 2)}<br><span class="muted">${esc([`+${nombre(e.denivele_m)} m, pente ${nombre(e.pente, 1)} %`,
+    <p class="petit" id="detailEffortCarte" style="margin:8px 0 0">${e ? `<b>${esc(MESURES_CARTE[mesure][1](e))}</b> pendant ${dureeEffort(Number(duree))}, du km ${nombre((e.de_m - d.points[0][0]) / 1000, 2)} au km ${nombre((e.a_m - d.points[0][0]) / 1000, 2)}<br><span class="muted">${esc([`+${nombre(e.denivele_m)} m, pente ${nombre(e.pente, 1)} %`,
     ...Object.entries(MESURES_CARTE).filter(([m]) => m !== mesure && e[m === 'vap' ? 'vap_min_km' : m]).map(([m, [nom, f]]) => (m === 'vam' ? `${nom} ${f(e)}` : f(e))),
     e.fc ? `FC ${e.fc}${e.fc_max ? ` (max ${e.fc_max})` : ''}` : ''].filter(Boolean).join(' · '))}</span>` : '<span class="muted">Touche une durée pour voir où tu as tenu ton meilleur effort.</span>'}</p>`;
 }
@@ -3558,12 +3569,14 @@ function afficherRecords(toutes) {
 // Toucher un record (Stats : Records, Selon le relief, Courbes de puissance) ouvre ce jour dans le Calendrier, sur la carte du jour
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-aller-jour]');
-  if (!b) return;
-  jourChoisi = b.dataset.allerJour;
+  if (b) ouvrirJour(b.dataset.allerJour);
+});
+function ouvrirJour(jour) {
+  jourChoisi = jour;
   allerA('jour');
   afficherJour();
   requestAnimationFrame(() => $('#carteJour').scrollIntoView({ behavior: 'smooth', block: 'start' }));
-});
+}
 
 /* ---------- Selon le relief (« Par terrain » : course, trail et vélo) ---------- */
 // Le serveur analyse chaque sortie avec sa VAP (serveur/terrains.py, colonne activites.terrains) :
@@ -3908,19 +3921,21 @@ function afficherTerrain() {
         ? `<div id="detailEffort" style="margin-top:6px">${mesures.filter(([m]) => rec[choisie[0]][m]).map(([m, nom, f]) => {
             const c = rec[choisie[0]][m], a = recAvant[choisie[0]]?.[m];
             const autres = m === 'puissance' ? [`${nombre(c.valeur)} W`, parKg(c.valeur), seuilVue() ? `${nombre((c.valeur / seuilVue()) * 100)} % ${velo ? 'de la FTP' : 'du seuil'}` : ''].filter((x) => x && x !== f(c.valeur)) : [];
-            // Toucher le record ouvre la sortie dans le Calendrier (data-aller-jour, comme les records de Stats)
+            // Toucher un record de montée ouvre la carte de la sortie sur la portion ; les autres, la sortie dans le Calendrier
+            const surCarte = vue === 'montee' && activites.some((x) => x.id === c.id && carteUtile(x));
+            const cible = surCarte ? `data-carte="${esc(c.id)}" data-duree-record="${choisie[0]}" data-mesure-record="${m === 'vitesse_vap' ? 'vap' : m}"` : `data-aller-jour="${esc(c.jour)}"`;
             const brut = motifSuspect(c, m, choisie[0], velo, true);
             const louche = brut && !valide(c.id, m) ? brut : '';
             const attrs = `data-mesure="${esc(familleMesure(m))}"`;
-            return `<button type="button" class="record" data-aller-jour="${esc(c.jour)}">
-              <span>${esc(`${nom} sur ${choisie[1]}`)}</span><span class="valeur">${louche ? '<span class="suspect">⚠ </span>' : ''}${esc(f(c.valeur))}</span>
+            return `<button type="button" class="record" ${cible}>
+              <span>${surCarte ? '🗺️ ' : ''}${esc(`${nom} sur ${choisie[1]}`)}</span><span class="valeur">${louche ? '<span class="suspect">⚠ </span>' : ''}${esc(f(c.valeur))}</span>
               <span class="quand">${esc([`${dateLisible(c.jour, false)} ${c.jour.slice(0, 4)}`, c.sortie, ...autres, a ? `avant ${f(a.valeur)}` : ''].filter(Boolean).join(' · '))} ›</span></button>
               <div class="alerte-record">${louche ? `<span class="suspect">⚠ ${esc(louche)}</span>` : ''}
                 ${louche ? `<button type="button" class="btn discret" data-valider="${esc(c.id)}" ${attrs}>✓ C'est correct</button>` : ''}
                 ${brut && !louche ? `<span class="muted">✓ Valeur validée par toi</span><button type="button" class="btn discret" data-devalider="${esc(c.id)}" ${attrs}>Annuler</button>` : ''}
                 <button type="button" class="btn ${louche ? 'secondaire' : 'discret'}" data-exclure="${esc(c.id)}" ${attrs}>Exclure cette sortie des records ${esc(nom.toLowerCase())}</button></div>`;
           }).join('')}</div>`
-        : `<p class="muted petit" id="detailEffort" style="margin:6px 0 0">Touche une durée pour voir ses records${avant.length ? ' et les valeurs d\'avant' : ''}, puis un record pour ouvrir la sortie.</p>`;
+        : `<p class="muted petit" id="detailEffort" style="margin:6px 0 0">Touche une durée pour voir ses records${avant.length ? ' et les valeurs d\'avant' : ''}, puis un record pour ${vue === 'montee' && !dedans ? 'voir où tu l\'as fait' : 'ouvrir la sortie'}.</p>`;
     } else {
       html += `<p class="muted petit">Pas encore d'effort de 30 s ou plus ${NOMS_TERRAINS[vue]} sur la période.</p>`;
     }

@@ -80,7 +80,10 @@ const PARCOURS = Array.from({ length: 401 }, (_, i) => {
 });
 const portion = (de, a, duree) => ({ de_m: de, a_m: a, duree_s: duree, denivele_m: Math.round((a - de) / 10), pente: 10, vam: 1080, vitesse: 3, vap_min_km: 3.72, puissance: 310, fc: 165, fc_max: 172 });
 const CARTE = { distance_m: 10000, format: ['distance_m', 'altitude_m', 'lat', 'lon'], points: PARCOURS, gps: true,
-  efforts: { vam: { 60: portion(2500, 2680, 60), 300: portion(3000, 3900, 300) }, vap: { 60: portion(4000, 4180, 60), 300: portion(4000, 4900, 300) }, puissance: { 60: portion(2100, 2280, 60) } } };
+  efforts: { vam: { 60: portion(2500, 2680, 60), 300: portion(3000, 3900, 300) }, vap: { 60: portion(4000, 4180, 60), 300: portion(4000, 4900, 300) }, vitesse: { 300: portion(3100, 4000, 300) }, puissance: { 60: portion(2100, 2280, 60) } } };
+// Analyses par terrain d'un trail et d'une sortie vélo, telles que l'app les lit (colonnes de activites.terrains)
+const TERRAINS = ['trail', 'velo'].map((sport, i) => ({ id: String(1001 + i), jour: jour(-1 - i), nom: `Sortie ${1 + i}`, sport, type: sport === 'velo' ? 'road_biking' : 'running', v: 7, temps_s: 3600,
+  efforts: { montee: { 60: { vam: 1080, puissance: 310, vitesse: 3 }, 300: { vam: 1080, puissance: 300, vitesse: 3, ...(sport === 'trail' ? { vitesse_vap: 4.48 } : {}) } }, plat: { 300: { vitesse: 4, puissance: 280 } } } }));
 const CARTES_DEMANDEES = [];
 const ATTENTE_MAX = 6000; // ms, voir attendu()
 const REPARTITION = {
@@ -116,7 +119,7 @@ function serveur() {
 }
 
 // Ouvre l'app dans un onglet neuf, avec un état de compte donné (null = nouveau compte) et une session ou non
-async function ouvrir(navigateur, base, { theme = 'light', etat = ETAT, session = true, local = {}, activites = null, polar = { configure: true, connecte: false }, adresse = '/index.html', garminExpire = false, carte = 'gps' } = {}) {
+async function ouvrir(navigateur, base, { theme = 'light', etat = ETAT, session = true, local = {}, activites = null, polar = { configure: true, connecte: false }, adresse = '/index.html', garminExpire = false, carte = 'gps', terrains = false } = {}) {
   const erreurs = [], verifs = [];
   const page = await navigateur.newPage({ viewport: { width: 390, height: 844 }, colorScheme: theme });
   // CLOACH_LENTEUR=4 : processeur ralenti 4 fois, pour vérifier que les tests tiennent sur une machine lente comme celle de GitHub
@@ -131,6 +134,7 @@ async function ouvrir(navigateur, base, { theme = 'light', etat = ETAT, session 
     const u = r.request().url();
     if (u.startsWith(base)) return r.continue();
     if (u.includes('/rest/v1/donnees')) return r.fulfill({ json: r.request().method() === 'GET' && etat ? [{ data: etat }] : [] });
+    if (terrains && u.includes('terrains=not.is.null')) return r.fulfill({ json: TERRAINS });
     if (u.includes('/rest/v1/activites')) return r.fulfill({ json: etat ? (activites || ACTIVITES) : [] });
     if (u.includes('/rest/v1/')) return r.fulfill({ json: [] });
     // Connexion par mot de passe : adresse pas encore confirmée (réponse de Supabase Auth) ; renvoi de l'e-mail noté
@@ -372,7 +376,7 @@ async function casParticuliers(navigateur, base) {
       await attendu('point du profil : km, altitude et pente', () => page.$eval('#texteProfil', (e) => /Km 4 · 700 m d'altitude · pente 10 %/.test(e.textContent)));
       await attendu('point sur la carte', () => page.$('#carteGps .point-carte'));
       await page.click('#effortsCarte [data-duree-effort="300"]');
-      await attendu('effort de 5 min : valeur et place', () => page.$eval('#detailEffort', (e) => /1.080 m\/h pendant 5 min, du km 3 au km 3,9/.test(e.textContent)));
+      await attendu('effort de 5 min : valeur et place', () => page.$eval('#detailEffortCarte', (e) => /1.080 m\/h pendant 5 min, du km 3 au km 3,9/.test(e.textContent)));
       await attendu('effort surligné sur la carte et le profil', () => page.evaluate(() => !!document.querySelector('#carteGps path.trace.effort') && !!document.querySelector('#profilCarte .crete.effort')));
       await page.click('#effortsCarte [data-mesure-effort="puissance"]');
       await attendu('mesure sans cette durée : retour à toute la sortie', () => page.evaluate(() => !document.querySelector('#carteGps path.trace.effort') && document.querySelector('[data-duree-effort=""]').getAttribute('aria-pressed') === 'true'));
@@ -389,6 +393,37 @@ async function casParticuliers(navigateur, base) {
     await page.click('#carteJour [data-carte]');
     await attendu('sans GPS : profil seul, avec une explication', () => page.evaluate(() => document.querySelector('#carteGps').hidden && !!document.querySelector('#profilCarte polygon') && document.querySelector('#statutCarte').textContent.includes('Pas de GPS')));
     await attendu('sans GPS : Leaflet pas chargé', () => page.evaluate(() => !window.L));
+  });
+
+  // Record de montée touché dans « Selon le relief » : la carte s'ouvre sur la portion, puis lien vers le Calendrier
+  await cas('record de montée sur la carte', { etat: ETAT, terrains: true }, async ({ page, attendu, onglet }) => {
+    await onglet('stats');
+    await page.click('#carteTerrain summary');
+    await page.click('#tableEfforts tr[data-duree="300"]');
+    for (const [mesure, texte] of [['vam', 'm/h'], ['vap', 'VAP 3:43 /km'], ['vitesse', '5:33 /km']]) {
+      await page.click(`#detailEffort [data-mesure-record="${mesure}"]`);
+      await attendu(`record ${mesure} : portion surlignée`, () => page.evaluate(([m, t]) => !!document.querySelector('#carteGps path.trace.effort') && document.querySelector(`[data-mesure-effort="${m}"]`).getAttribute('aria-pressed') === 'true'
+        && document.querySelector('#detailEffortCarte b').textContent.includes(t), [mesure, texte]));
+      await page.click('#btnCarteFermer');
+    }
+    await attendu('fermeture : toujours dans Stats', () => page.$eval('#carteTerrain', (e) => e.offsetParent !== null));
+    await page.click('#detailEffort [data-mesure-record="puissance"]');
+    await attendu('effort introuvable sur la carte : toute la sortie', () => page.evaluate(() => !!document.querySelector('#carteGps path.trace') && !document.querySelector('#carteGps path.trace.effort')));
+    await page.click('#btnCarteJour');
+    await attendu('lien vers la sortie dans le Calendrier', () => page.$eval('#carteJour', (e) => e.offsetParent !== null && e.textContent.includes('Sortie 1') && !document.querySelector('#dlgCarte').open));
+    await page.click('#carteJour [data-carte]');
+    await attendu('ouverte du Calendrier : pas de lien vers le Calendrier', () => page.$eval('#btnCarteJour', (b) => b.hidden));
+    await page.click('#btnCarteFermer');
+    await onglet('stats');
+    await page.click('#vueTerrain .puce:has-text("Plat")');
+    await page.click('#tableEfforts tr[data-duree="300"]');
+    await attendu('record à plat : ouvre toujours le Calendrier', () => page.evaluate(() => !!document.querySelector('#detailEffort [data-aller-jour]') && !document.querySelector('#detailEffort [data-carte]')));
+    await page.click('#vueTerrain .puce:has-text("Montée")');
+    await page.click('#sportTerrain .puce:has-text("Vélo")');
+    await page.click('#tableEfforts tr[data-duree="300"]');
+    await page.click('#detailEffort [data-mesure-record="vitesse"]');
+    await attendu('vélo : vitesse en km/h', () => page.evaluate(() => document.querySelector('#detailEffortCarte b').textContent.includes('10,8 km/h') && document.querySelector('[data-mesure-effort="vitesse"]').textContent === 'Vitesse'));
+    if (process.env.CAPTURES) { await page.screenshot({ path: `${process.env.CAPTURES}/record-carte.png` }); await page.click('#btnCarteFermer'); await page.locator('#detailEffort').scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.CAPTURES}/records.png` }); }
   });
 
   // Plan long : pas de relance

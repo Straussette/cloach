@@ -402,6 +402,29 @@ async function casParticuliers(navigateur, base) {
       await attendu('un seul appel par sortie', () => CARTES_DEMANDEES.length === avant + 1);
     });
   }
+  await cas('bosses proposées', { etat: ETAT }, async ({ page, attendu }) => {
+    await page.click('#carteJour [data-carte]');
+    await attendu('bosses : puces et numéros dès l\'ouverture', () => page.evaluate(() => document.querySelectorAll('#bossesCarte .puce').length === 4 && document.querySelectorAll('#profilCarte .num').length === 3 && document.querySelectorAll('#carteGps .num-bosse').length === 3));
+    await attendu('bosses : dénivelé et temps', () => page.$eval('#bossesCarte [data-bloc="1"]', (b) => /^2\s*60 m D\+ · 3:05$/.test(b.textContent.trim())));
+    if (process.env.CAPTURES) await page.screenshot({ path: `${process.env.CAPTURES}/bosses.png` });
+    await page.click('#bossesCarte [data-bloc="1"]');
+    await attendu('bosse touchée : carte, profil et tableau suivent', () => page.evaluate(() => !!document.querySelector('#carteGps path.trace.effort') && document.querySelector('#blocsCarte tr.choisie').dataset.bloc === '1' && document.querySelector('#carteGps .num-bosse.choisie').textContent === '2'));
+    await page.click('#bossesCarte [data-bloc=""]');
+    await attendu('« Toute la sortie » : retour', () => page.evaluate(() => vueCarte.bloc === null && !document.querySelector('#carteGps path.trace.effort')));
+    await attendu('repère de la carte touché : la bosse s\'ouvre', async () => { await page.evaluate(() => { if (vueCarte.bloc === null) document.querySelectorAll('#carteGps .num-bosse')[2].click(); }); return page.evaluate(() => vueCarte.bloc === 2); });
+    // Longue sortie : les plus fortes seulement, puis toutes à la demande ; côtes répétées au même sommet : un seul repère
+    await page.evaluate(() => {
+      const l = vueCarte.d.blocs.liste, modele = l[0];
+      vueCarte.d.blocs.liste = Array.from({ length: 14 }, (_, i) => ({ ...modele, denivele_m: i % 7 === 6 ? 5 : 40 + i }));
+      vueCarte.bloc = null;
+      redessinerPortion();
+    });
+    await attendu('longue sortie : 8 bosses au plus, sans les petites', () => page.evaluate(() => document.querySelectorAll('#bossesCarte .puce').length === 9 && !document.querySelector('#bossesCarte [data-bloc="6"]') && document.querySelectorAll('#blocsCarte tbody tr').length === 8));
+    await attendu('côtes répétées : un seul repère', () => page.$$eval('#carteGps .num-bosse', (r) => r.length === 1));
+    await page.click('[data-toutes-montees]');
+    await attendu('toutes les montées à la demande', () => page.$$eval('#blocsCarte tbody tr', (r) => r.length === 14));
+    await attendu('bosses : pas de défilement horizontal', () => page.$eval('#dlgCarte', (d) => d.scrollWidth <= d.clientWidth + 1));
+  });
   await cas('fermer la carte', { etat: ETAT }, async ({ page, attendu }) => {
     await page.setViewportSize({ width: 390, height: 560 });
     await page.click('#carteJour [data-carte]');

@@ -227,12 +227,19 @@ def blocs_coach(details: dict[str, Any], velo: bool, a_pied: bool, tours: list[l
         "source": "blocs d'effort marqués par la montre" if tours else "montées repérées sur le relief",
         "nombre": len(gardes), "duree_totale_s": sum(x["duree_s"] for x in portions),
         "d_plus_total": sum(max(0, x["denivele_m"]) for x in portions), "liste": liste}
-    # Du premier au dernier : seulement entre blocs comparables (durée et pente proches), sinon l'écart ne dit rien
+    # Du premier au dernier : seulement entre blocs comparables (durée et pente proches), sinon l'écart ne dit rien ;
+    # une montée à part (l'approche avant les répétitions) est laissée de côté
+    d_med, p_med = statistics.median(x["duree_s"] for x in portions), statistics.median(x["pente"] for x in portions)
+    numeros = [n for n, x in enumerate(portions, 1) if 0.65 * d_med <= x["duree_s"] <= 1.5 * d_med and abs(x["pente"] - p_med) <= 3]
+    if len(numeros) * 2 <= len(portions):
+        numeros = []
+    portions = [portions[n - 1] for n in numeros]
     durees, pentes = [x["duree_s"] for x in portions], [x["pente"] for x in portions]
     if len(portions) >= 3 and max(durees) <= 1.5 * min(durees) and max(pentes) - min(pentes) <= 3:
         premier, dernier = portions[0], portions[-1]
         cles = (("vam",) if min(pentes) > terrains.PLAT_PCT else ()) + ("vitesse", "puissance")
         resultat["premier_au_dernier"] = {
+            "blocs_compares": numeros,
             **{f"{k}_pct": round((dernier[k] / premier[k] - 1) * 100, 1) for k in cles if premier.get(k) and dernier.get(k)},
             **({"fc_bpm": dernier["fc"] - premier["fc"]} if "fc" in premier and "fc" in dernier else {})}
     return resultat

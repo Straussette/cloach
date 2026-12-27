@@ -457,6 +457,13 @@ verifier("coach : 5 bosses chiffrées, récupération et tiers", bc["nombre"] ==
 verifier("coach : évolution du premier au dernier", abs(bc["premier_au_dernier"]["vam_pct"]) < 2 and bc["premier_au_dernier"]["fc_bpm"] == 0)
 bv = carte.blocs_coach(_cote_repetee(40, 5), True, False)
 verifier("coach : à vélo, vitesse et watts, sans VAP", bv["liste"][0]["vitesse_kmh"] == 10.8 and bv["liste"][0]["puissance"] >= 295 and "vap" not in bv["liste"][0])
+# Approche longue et douce qui enchaîne sur la 1re côte (une seule montée), puis 4 côtes : l'évolution se lit sur ces 4
+_app = _cote_repetee(40, 5)
+_dec = [[i * 3.0, 100 + i * 0.12, i, 250, 150] for i in range(500)]
+for _q in _app["activityDetailMetrics"]:
+    _dec.append([_q["metrics"][0] + 1500, _q["metrics"][1] + 60, _q["metrics"][2] + 500, *_q["metrics"][3:]])
+ba = carte.blocs_coach({**_app, "activityDetailMetrics": [{"metrics": m} for m in _dec]}, False, True)
+verifier("coach : montée d'approche laissée hors de la comparaison", ba["nombre"] == 5 and ba["premier_au_dernier"]["blocs_compares"] == [2, 3, 4, 5])
 verifier("coach : pas de bosse, rien à dire", carte.blocs_coach(_cote_repetee(12, 2), False, True) is None)
 bp = carte.blocs_coach(sortie, False, True, [[0, 300], [400, 700]])
 verifier("coach : fraction sur le plat, allure par tiers et pas de VAM", "vam" not in bp["liste"][0] and len(bp["liste"][0]["par_tiers"]["allure"]) == 3)

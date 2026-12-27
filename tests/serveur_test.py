@@ -469,11 +469,30 @@ bp = carte.blocs_coach(sortie, False, True, [[0, 300], [400, 700]])
 verifier("coach : fraction sur le plat, allure par tiers et pas de VAM", "vam" not in bp["liste"][0] and len(bp["liste"][0]["par_tiers"]["allure"]) == 3)
 
 
+# Puissance estimée à vélo sans capteur : 75 kg à 4 m/s dans 8 % ≈ 85 × 9,81 × (0,08 + 0,006) × 4 / 0,97 + air ≈ 308 W
+def _sans(details, *cles):
+    i = [d["metricsIndex"] for d in details["metricDescriptors"] if d["key"] in cles]
+    return {"metricDescriptors": [d for d in details["metricDescriptors"] if d["key"] not in cles],
+            "activityDetailMetrics": [{"metrics": [None if k in i else m for k, m in enumerate(p["metrics"])]} for p in details["activityDetailMetrics"]]}
+
+
+verifier("watts estimés : formule", 300 <= carte.puissance_estimee({"pente": 8.0, "vitesse": 4.0}, 75) <= 315)
+verifier("watts estimés : ni sur le plat, ni à la place d'une mesure", carte.puissance_estimee({"pente": 2.0, "vitesse": 9.0}, 75) is None
+         and carte.puissance_estimee({"pente": 8.0, "vitesse": 4.0, "puissance": 250}, 75) is None)
+verifier("watts estimés : ni home trainer, ni vélo électrique, ni course", [carte.estimable(s, t) for s, t in (
+    ("velo", "road_biking"), ("velo", "MountainBikeRide"), ("velo", "mountain_biking"), ("velo", "gravel_cycling"), ("velo", None),
+    ("velo", "virtual_ride"), ("velo", "indoor_cycling"), ("velo", "e_bike_mountain"), ("velo", "EBikeRide"), ("velo", "EMountainBikeRide"), ("trail", "trail_running"))]
+    == [True] * 5 + [False] * 6)
+_velo_nu = _sans(_cote_repetee(40, 5), "directPower")
+
+
 class _BaseCoach:
     def __init__(self, series): self.series = series
     def lire_serie(self, uid, ident): return self.series.get(ident)
     def ecrire_serie(self, uid, ident, contenu): self.series[ident] = contenu
-    def lire_etat(self, uid): return {}
+    profil, fiche = {}, {}
+    def lire_etat(self, uid): return {"profil": self.profil}
+    def lire_fiche(self, uid, ident): return self.fiche
 
 
 _z = lambda x: gzip.compress(json.dumps(x).encode())
@@ -486,6 +505,15 @@ for _source in ("polar-1", "fichier-ab", "intervals-i5"):
     verifier(f"coach : bosses dans courbe_activite pour {_source}", _c.get("bosses_et_blocs", {}).get("nombre") == 5 and "vap" in _c["bosses_et_blocs"]["liste"][0])
 _g.base.series["intervals-i5.tours"] = _z([[0, 300], [900, 1200]])
 verifier("coach : tours gardés à l'import lus sans Garmin", _g.courbe("u", "intervals-i5")["bosses_et_blocs"]["source"].startswith("blocs d'effort"))
+_gv = _GC.__new__(_GC)
+_gv.base, _gv.appeler = _BaseCoach({"polar-v": _z(_velo_nu), "polar-w": _z(_cote_repetee(40, 5))}), _interdit
+_gv.base.fiche, _gv.traceurs = {"sport": "velo", "type": "road_biking"}, {}
+verifier("watts estimés : poids inconnu signalé", _gv.carte("u", "polar-v", "velo").get("poids_manquant") is True and "poids_manquant" not in _gv.carte("u", "polar-w", "velo"))
+_gv.base.profil = {"poids": "75"}
+_cv, _bv = _gv.carte("u", "polar-v", "velo"), _gv.courbe("u", "polar-v")
+verifier("watts estimés : dans la carte et pour le coach, vélo sans capteur de cadence reconnu", all(200 < b["puissance_estimee"] < 245 and "puissance" not in b for b in _cv["blocs"]["liste"])
+         and "poids_manquant" not in _cv and _bv["sport"] == "velo" and _bv["bosses_et_blocs"]["liste"][0]["puissance_estimee"] == _cv["blocs"]["liste"][0]["puissance_estimee"])
+verifier("watts mesurés : pas d'estimation à côté", all(b.get("puissance") and "puissance_estimee" not in b for b in _gv.carte("u", "polar-w", "velo")["blocs"]["liste"]))
 _g.traceurs = {"intervals": lambda uid, ident: [[0, 45.0, 6.0], [5000, 45.1, 6.0]]}
 verifier("carte : tracé d'une autre source, gardé à la première ouverture", _g.carte("u", "intervals-i5", "trail")["gps"] and "intervals-i5.gps" in _g.base.series)
 _g.traceurs = {"polar": _interdit}
@@ -512,6 +540,9 @@ class _BaseSeries:
 
     def ecrire_serie(self, uid, ident, contenu):
         self.series[(uid, ident)] = contenu
+
+    def lire_fiche(self, uid, ident):
+        return {}
 
 
 import garmin as _gm  # noqa: E402

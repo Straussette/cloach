@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icones/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icones/icone-192.png">
 <link rel="manifest" href="manifest.json">
-<meta name="app-version" content="2026-12-27.6">
+<meta name="app-version" content="2026-12-27.7">
 <title>Cloach</title>
 <style>
   /* ---------- Couleurs (clair / sombre) ---------- */
@@ -1865,7 +1865,7 @@ async function ouvrirCarte(id, effort = null) {
     if (vueCarte !== v) return;
     if (d.indisponible) return statut($('#statutCarte'), d.indisponible);
     if (d.trace_manque === 'expire') signalerGarminExpire(true);
-    if (!d.trace_manque) cartesLues.set(id, d);
+    if (!d.trace_manque && !d.poids_manquant) cartesLues.set(id, d);
     v.d = d;
     v.mesure = Object.keys(MESURES_CARTE).find((m) => d.efforts?.[m]) || 'vam';
     if (d.efforts?.[effort?.mesure]?.[effort.duree]) Object.assign(v, effort);
@@ -2031,13 +2031,18 @@ function dessinerBosses() {
 
 // Blocs de la séance : ceux que la montre a marqués (entraînement structuré), sinon chaque montée
 const chrono = (s) => `${Math.floor(s / 60)}:${String(Math.round(s) % 60).padStart(2, '0')}`;
+const wattsBloc = (b) => {
+  const w = b.puissance || b.puissance_estimee, poids = Number(String(etat.profil?.poids ?? '').replace(',', '.'));
+  return w ? `${b.puissance ? '' : '≈ '}${nombre(w)} W${poids > 0 ? ` (${nombre(w / poids, 1)} W/kg)` : ''}` : '';
+};
 function dessinerBlocs() {
   const { d, bloc, a, toutes } = vueCarte, liste = d.blocs?.liste || [], zone = $('#blocsCarte');
   if (!liste.length) { zone.innerHTML = ''; return; }
   const montre = d.blocs.source === 'montre', d0 = d.points[0][0], b = blocChoisi();
   const vam = (x) => (x.pente > 2 ? nombre(x.vam) : '—');
   const colonnes = [['Temps', (x) => chrono(x.duree_s)], ['D+', (x) => `${nombre(x.denivele_m)} m`], ['Pente', (x) => `${nombre(x.pente, 1)} %`], ['VAM', vam],
-    ...(a.sport === 'velo' ? [['Watts', (x) => (x.puissance ? nombre(x.puissance) : '—')]] : liste.some((x) => x.vap_min_km) ? [['VAP', (x) => (x.vap_min_km ? formatAllure(x.vap_min_km).replace(' /km', '') : '—')]] : []),
+    ...(a.sport !== 'velo' && liste.some((x) => x.vap_min_km) ? [['VAP', (x) => (x.vap_min_km ? formatAllure(x.vap_min_km).replace(' /km', '') : '—')]] : []),
+    ['Watts', (x) => (x.puissance ? nombre(x.puissance) : x.puissance_estimee ? `≈ ${nombre(x.puissance_estimee)}` : '—')],
     ['FC', (x) => x.fc || '—']].filter(([, f]) => liste.some((x) => f(x) !== '—'));
   const monte = liste.reduce((n, x) => n + Math.max(0, x.denivele_m), 0);
   const ouvert = zone.querySelector('details')?.open ?? true;
@@ -2047,7 +2052,9 @@ function dessinerBlocs() {
     <table class="terrains"><thead><tr><th scope="col">N°</th>${colonnes.map(([n]) => `<th scope="col">${n}</th>`).join('')}</tr></thead><tbody>
       ${lignes.map((i) => [liste[i], i]).map(([x, i]) => `<tr data-bloc="${i}" class="${i === bloc ? 'choisie' : ''}"><th scope="row"><button type="button" aria-pressed="${i === bloc}" aria-label="Voir ${montre ? 'le bloc' : 'la montée'} ${i + 1}">${i + 1}</button></th>${colonnes.map(([, f]) => `<td>${esc(f(x))}</td>`).join('')}</tr>`).join('')}</tbody></table>
     ${!toutes && lignes.length < liste.length ? `<button type="button" class="lien-carte" data-toutes-montees>Voir les ${liste.length} montées</button>` : ''}
-    <p class="petit" id="detailBloc" style="margin:8px 0 0">${b ? `<b>${montre ? 'Bloc' : 'Montée'} ${bloc + 1}</b>, du km ${nombre((b.de_m - d0) / 1000, 2)} au km ${nombre((b.a_m - d0) / 1000, 2)}<br><span class="muted">${esc([`${nombre(b.a_m - b.de_m)} m`, allureEffort(b), b.puissance ? `${nombre(b.puissance)} W` : '', b.fc_max ? `FC max ${b.fc_max}` : ''].filter(Boolean).join(' · '))}</span>`
+    ${liste.some((x) => x.puissance_estimee) ? '<p class="muted petit" id="noteWatts" style="margin:6px 0 0">≈ : puissance estimée d\'après ton poids, la pente et la vitesse, sans vent : un ordre de grandeur.</p>'
+    : d.poids_manquant ? '<p class="muted petit" id="noteWatts" style="margin:6px 0 0">Indique ton poids dans le Profil pour voir une puissance estimée des montées.</p>' : ''}
+    <p class="petit" id="detailBloc" style="margin:8px 0 0">${b ? `<b>${montre ? 'Bloc' : 'Montée'} ${bloc + 1}</b>, du km ${nombre((b.de_m - d0) / 1000, 2)} au km ${nombre((b.a_m - d0) / 1000, 2)}<br><span class="muted">${esc([`${nombre(b.a_m - b.de_m)} m`, allureEffort(b), wattsBloc(b), b.fc_max ? `FC max ${b.fc_max}` : ''].filter(Boolean).join(' · '))}</span>`
     : `<span class="muted">Touche une ligne pour voir ${montre ? 'le bloc' : 'la montée'}${d.gps ? ' sur la carte' : ''} et son profil.</span>`}</p></details>`;
 }
 function choisirBloc(i) {

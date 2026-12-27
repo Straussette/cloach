@@ -5,6 +5,8 @@ blocs de la séance un par un (côtes répétées, fractions), pour l'app et pou
 Fonctions pures, testables sans réseau.
 """
 
+import math
+import re
 import statistics
 from bisect import bisect_left
 from typing import Any
@@ -62,6 +64,28 @@ def _position(trace: list[list[float]], dists: list[float], d: float) -> tuple[f
     a, b = trace[i - 1], trace[i]
     t = (d - a[0]) / ((b[0] - a[0]) or 1)
     return round(a[1] + t * (b[1] - a[1]), 6), round(a[2] + t * (b[2] - a[2]), 6)
+
+
+# ---------- Puissance estimée à vélo ----------
+# Sans capteur, en montée : ce qu'il faut pour élever le poids, plus le roulement et l'air. Sur le plat et en descente, le
+# vent et l'abri d'un groupe pèsent trop : pas d'estimation.
+
+VELO_KG = 10.0           # vélo, bidons, tenue
+PENTE_ESTIMABLE = 3.0    # pente moyenne minimale (%)
+ROULEMENT, SCX, AIR, RENDEMENT = 0.006, 0.36, 1.2, 0.97  # route, mains aux cocottes, sans vent
+
+
+def estimable(sport: str | None, type_: str | None) -> bool:
+    """Sortie à vélo dehors, sans moteur (sur un vélo électrique, le calcul compterait le moteur)."""
+    return sport == "velo" and not re.search(r"virtual|indoor|trainer|e_?bik|e_?mountain", str(type_ or "").lower())
+
+
+def puissance_estimee(portion: dict[str, Any], poids: float) -> int | None:
+    if portion["pente"] < PENTE_ESTIMABLE or "puissance" in portion:
+        return None
+    v, pente = portion["vitesse"], portion["pente"] / 100
+    force = (poids + VELO_KG) * 9.81 * (pente + ROULEMENT) / math.sqrt(1 + pente ** 2) + 0.5 * AIR * SCX * v ** 2
+    return round(force * v / RENDEMENT)
 
 
 # ---------- Meilleurs efforts en montée ----------
@@ -166,7 +190,7 @@ def _places(p: dict[str, Any], tours: list[list[float]] | None) -> list[tuple[in
     return [(a, b) for a, b in places if a < b]
 
 
-def blocs(p: dict[str, Any], a_pied: bool, tours: list[list[float]] | None = None) -> dict[str, Any]:
+def blocs(p: dict[str, Any], a_pied: bool, tours: list[list[float]] | None = None, poids: float | None = None) -> dict[str, Any]:
     """{ source: montre | relief, liste: [portion + profil [[distance, altitude]]] }, dans l'ordre de la sortie."""
     dist, lisse = p["s"]["dist"], p["lisse"]
     liste = []
@@ -174,13 +198,17 @@ def blocs(p: dict[str, Any], a_pied: bool, tours: list[list[float]] | None = Non
         portion = _portion(p, debut, fin, a_pied)
         if not portion:
             continue
+        estimee = puissance_estimee(portion, poids) if poids else None
+        if estimee:
+            portion["puissance_estimee"] = estimee
         pas = max(1, -(-(fin - debut) // (POINTS_BLOC - 1)))
         portion["profil"] = [[round(dist[i], 1), round(lisse[i], 1)] for i in [*range(debut, fin, pas), fin]]
         liste.append(portion)
     return {"source": "montre" if tours else "relief", "liste": liste}
 
 
-def blocs_coach(details: dict[str, Any], velo: bool, a_pied: bool, tours: list[list[float]] | None = None) -> dict[str, Any] | None:
+def blocs_coach(details: dict[str, Any], velo: bool, a_pied: bool, tours: list[list[float]] | None = None,
+                poids: float | None = None) -> dict[str, Any] | None:
     """Les mêmes blocs, pour Claude (courbe_activite) : valeurs lisibles, FC au pied, récupération avant le bloc
     suivant, gestion de l'effort (VAM ou vitesse, puissance et FC par tiers de distance), et évolution du premier
     au dernier quand ils se ressemblent. None sans bosse ni bloc."""
@@ -208,6 +236,9 @@ def blocs_coach(details: dict[str, Any], velo: bool, a_pied: bool, tours: list[l
         else:
             ligne["vitesse_kmh"] = round(x["vitesse"] * 3.6, 1)
         ligne.update({k: x[k] for k in ("puissance", "fc", "fc_max") if k in x})
+        estimee = puissance_estimee(x, poids) if poids else None
+        if estimee:
+            ligne["puissance_estimee"] = estimee
         if s["fc"][debut]:
             ligne["fc_depart"] = round(s["fc"][debut])
         bornes = [debut, *(bisect_left(dist, dist[debut] + (dist[fin] - dist[debut]) * k / 3) for k in (1, 2)), fin]
@@ -248,7 +279,7 @@ def blocs_coach(details: dict[str, Any], velo: bool, a_pied: bool, tours: list[l
 # ---------- Réponse pour l'app ----------
 
 def construire(details: dict[str, Any], trace: list[list[float]], sport: str | None,
-               tours: list[list[float]] | None = None) -> dict[str, Any]:
+               tours: list[list[float]] | None = None, poids: float | None = None) -> dict[str, Any]:
     """{ distance_m, format, points: [[distance, altitude, latitude, longitude]], efforts, blocs }, ou { indisponible }."""
     p = terrains.preparer(details, sport == "velo")
     if not p or p["s"]["dist"][-1] <= p["s"]["dist"][0]:
@@ -267,4 +298,4 @@ def construire(details: dict[str, Any], trace: list[list[float]], sport: str | N
         points.append([round(dist[i]), round(lisse[i], 1), lat, lon])
     return {"distance_m": round(dist[-1]), "format": ["distance_m", "altitude_m", "lat", "lon"], "points": points,
             "gps": len(trace) >= 2, "efforts": efforts_montee(p, sport in ("course", "trail")),
-            "blocs": blocs(p, sport in ("course", "trail"), tours)}
+            "blocs": blocs(p, sport in ("course", "trail"), tours, poids)}

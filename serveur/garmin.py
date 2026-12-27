@@ -31,6 +31,7 @@ from freins import Frein
 import carte
 import courbe
 import dfa
+import puissance
 import terrains
 import trace_gps
 import vap
@@ -449,6 +450,17 @@ class Garmins:
             print(f"Tours {ident} : {type(e).__name__} : {e}", flush=True)
             return []
 
+    def _fiche(self, uid: str, ident: str) -> dict[str, Any]:
+        try:
+            return self.base.lire_fiche(uid, ident)
+        except Exception as e:
+            print(f"Fiche {ident} : {type(e).__name__} : {e}", flush=True)
+            return {}
+
+    def _poids(self, uid: str) -> float | None:
+        """Poids du profil, pour estimer la puissance des montées à vélo sans capteur."""
+        return puissance.nombre((self.base.lire_etat(uid).get("profil") or {}).get("poids"))
+
     def carte(self, uid: str, id_activite: str, sport: str | None = None) -> dict[str, Any]:
         """Carte et profil d'une sortie pour l'app. Le profil reste disponible si Garmin ne donne pas le tracé."""
         ident = _ident(id_activite)
@@ -461,7 +473,12 @@ class Garmins:
         except Exception as e:
             print(f"Tracé {ident} : {type(e).__name__} : {e}", flush=True)
             manque = "garmin" if ident.isdigit() else "source"
-        return {**carte.construire(details, trace, sport, self.tours_effort(uid, ident)), **({"trace_manque": manque} if manque else {})}
+        estimable = sport == "velo" and carte.estimable(sport, self._fiche(uid, ident).get("type"))
+        poids = self._poids(uid) if estimable else None
+        r = carte.construire(details, trace, sport, self.tours_effort(uid, ident), poids)
+        sans_watts = any("puissance" not in b and b["pente"] >= carte.PENTE_ESTIMABLE for b in (r.get("blocs") or {}).get("liste", []))
+        return {**r, **({"poids_manquant": True} if estimable and not poids and sans_watts else {}),
+                **({"trace_manque": manque} if manque else {})}
 
     def courbe(self, uid: str, id_activite: str, de_min: float | None = None, a_min: float | None = None) -> dict[str, Any]:
         """Courbe d'une sortie (FC, allure ou vitesse, puissance, altitude), temps dans chaque zone de FC de
@@ -469,7 +486,8 @@ class Garmins:
         ident = _ident(id_activite)
         details, _ = self.details(uid, ident)
         cles = {d.get("key") for d in details.get("metricDescriptors") or []}
-        velo = "directBikeCadence" in cles
+        fiche = self._fiche(uid, ident)
+        velo = "directBikeCadence" in cles or fiche.get("sport") == "velo"  # un vélo sans capteur n'a pas de cadence
         series = terrains.lire_series(details, velo)
         if not series:
             return {"indisponible": "Pas de profil détaillé pour cette activité (sortie sans GPS ni capteurs ?)."}
@@ -482,7 +500,8 @@ class Garmins:
         # Bosses et blocs un par un, comme dans « Carte et profil » (VAP seulement si la montre a compté des pas)
         a_pied = not velo and bool(cles & {"directDoubleCadence", "directRunCadence"})
         try:
-            bosses = carte.blocs_coach(details, velo, a_pied, self.tours_effort(uid, ident))
+            bosses = carte.blocs_coach(details, velo, a_pied, self.tours_effort(uid, ident),
+                                       self._poids(uid) if carte.estimable(fiche.get("sport"), fiche.get("type")) else None)
             if bosses:
                 resultat["bosses_et_blocs"] = bosses
         except Exception as e:  # la courbe reste utile sans eux

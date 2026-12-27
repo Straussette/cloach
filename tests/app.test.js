@@ -384,7 +384,7 @@ async function casParticuliers(navigateur, base) {
       await attendu('pas de défilement horizontal dans la fenêtre', () => page.$eval('#dlgCarte', (d) => d.scrollWidth <= d.clientWidth + 1));
       if (process.env.CAPTURES) { await page.click('#effortsCarte [data-mesure-effort="vam"]'); await page.screenshot({ path: `${process.env.CAPTURES}/carte-${theme}.png` }); await page.click('#effortsCarte [data-duree-effort="300"]'); await page.screenshot({ path: `${process.env.CAPTURES}/effort-${theme}.png` }); }
       // Blocs de la séance : tableau, puis un bloc sur la carte avec son profil
-      await attendu('blocs : une ligne par montée, temps, VAM et VAP', () => page.$eval('#blocsCarte', (z) => z.querySelectorAll('tbody tr').length === 3 && /3:05.*60 m.*10 %.*1.168.*3:43.*163/.test(z.querySelector('[data-bloc="1"]').innerText.replace(/\s+/g, ' '))));
+      await attendu('blocs : une ligne par montée, temps, VAM et VAP', () => page.$eval('#blocsCarte', (z) => z.querySelectorAll('tbody tr').length === 3 && /3:05.*60 m.*10 %.*1.168.*3:43.*310.*163/.test(z.querySelector('[data-bloc="1"]').innerText.replace(/\s+/g, ' '))));
       await page.click('#blocsCarte [data-bloc="1"]');
       await attendu('bloc : surligné sur la carte, efforts désélectionnés', () => page.evaluate(() => !!document.querySelector('#carteGps path.trace.effort') && document.querySelector('[data-duree-effort=""]').getAttribute('aria-pressed') === 'true'));
       await attendu('bloc : son profil seul, en mètres', () => page.$eval('#profilCarte svg', (s) => s.textContent.includes('600 m') && !s.textContent.includes(' km')));
@@ -412,6 +412,14 @@ async function casParticuliers(navigateur, base) {
     await page.click('#bossesCarte [data-bloc=""]');
     await attendu('« Toute la sortie » : retour', () => page.evaluate(() => vueCarte.bloc === null && !document.querySelector('#carteGps path.trace.effort')));
     await attendu('repère de la carte touché : la bosse s\'ouvre', async () => { await page.evaluate(() => { if (vueCarte.bloc === null) document.querySelectorAll('#carteGps .num-bosse')[2].click(); }); return page.evaluate(() => vueCarte.bloc === 2); });
+    // Watts : mesurés (W/kg avec le poids), sinon estimés à vélo, toujours marqués
+    await page.evaluate(() => { etat.profil.poids = '62'; redessinerPortion(); });
+    await attendu('watts mesurés, avec W/kg', () => page.$eval('#detailBloc', (e) => e.textContent.includes('310 W (5 W/kg)') && !e.textContent.includes('≈')));
+    await page.evaluate(() => { vueCarte.a = { ...vueCarte.a, sport: 'velo' }; vueCarte.d.blocs.liste = vueCarte.d.blocs.liste.map(({ puissance, vap_min_km, ...b }) => ({ ...b, puissance_estimee: 248 })); redessinerPortion(); });
+    await attendu('watts estimés : marqués et expliqués', () => page.evaluate(() => document.querySelector('#blocsCarte [data-bloc="1"]').innerText.includes('≈ 248') && document.querySelector('#noteWatts').textContent.includes('estimée') && document.querySelector('#detailBloc').textContent.includes('≈ 248 W (4 W/kg)')));
+    if (process.env.CAPTURES) { await page.$eval('#blocsCarte', (z) => z.scrollIntoView()); await page.screenshot({ path: `${process.env.CAPTURES}/watts.png` }); }
+    await page.evaluate(() => { vueCarte.d.poids_manquant = true; vueCarte.d.blocs.liste.forEach((b) => delete b.puissance_estimee); redessinerPortion(); });
+    await attendu('poids inconnu : invitation à le remplir', () => page.$eval('#noteWatts', (e) => e.textContent.includes('Indique ton poids')));
     // Longue sortie : les plus fortes seulement, puis toutes à la demande ; côtes répétées au même sommet : un seul repère
     await page.evaluate(() => {
       const l = vueCarte.d.blocs.liste, modele = l[0];

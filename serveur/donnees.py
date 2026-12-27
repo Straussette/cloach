@@ -185,6 +185,13 @@ class Supabase:
             if len(page) < 1000:
                 return lignes
 
+    def lire_fiche(self, uid: str, id_activite: str) -> dict[str, Any]:
+        """Sport et type d'une activité ({} si elle n'est pas dans l'historique)."""
+        r = requests.get(f"{self.url}/rest/v1/activites", headers=self.entetes, timeout=10,
+                         params={"select": "sport,type", "user_id": f"eq.{uid}", "id": f"eq.{id_activite}", "limit": "1"})
+        r.raise_for_status()
+        return (r.json() or [{}])[0]
+
     # ---------- Jetons Strava (même principe que Garmin) ----------
 
     def lire_jetons_strava(self, uid: str) -> str | None:

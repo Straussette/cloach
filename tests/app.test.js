@@ -73,6 +73,15 @@ const ETAT = {
 };
 
 const RENVOIS = [];
+// Carte d'une sortie, dans la vraie forme de carte.construire() : 10 km, une montée de 300 m entre les km 2 et 5, puis la descente
+const PARCOURS = Array.from({ length: 401 }, (_, i) => {
+  const d = i * 25;
+  return [d, d < 2000 ? 500 : d < 5000 ? 500 + (d - 2000) / 10 : Math.max(500, 800 - (d - 5000) / 12), 45.2 + 0.02 * Math.sin(d / 1600), 6.4 + 0.03 * Math.cos(d / 1600)];
+});
+const portion = (de, a, duree) => ({ de_m: de, a_m: a, duree_s: duree, denivele_m: Math.round((a - de) / 10), pente: 10, vam: 1080, vitesse: 3, vap_min_km: 3.72, puissance: 310, fc: 165, fc_max: 172 });
+const CARTE = { distance_m: 10000, format: ['distance_m', 'altitude_m', 'lat', 'lon'], points: PARCOURS, gps: true,
+  efforts: { vam: { 60: portion(2500, 2680, 60), 300: portion(3000, 3900, 300) }, vap: { 60: portion(4000, 4180, 60), 300: portion(4000, 4900, 300) }, puissance: { 60: portion(2100, 2280, 60) } } };
+const CARTES_DEMANDEES = [];
 const ATTENTE_MAX = 6000; // ms, voir attendu()
 const REPARTITION = {
   semaines: [0, 1, 2, 3].map((k) => ({ debut: decale(lundi, -7 * k), secondes: [1800, 9000, 1200, 900, 300], sorties: 4 })),
@@ -100,14 +109,14 @@ function serveur() {
     const s = http.createServer((req, res) => {
       const f = path.join(RACINE, decodeURIComponent(req.url.split('?')[0]).replace(/^\/$/, '/index.html'));
       if (!f.startsWith(RACINE) || !fs.existsSync(f)) { res.writeHead(404); return res.end(); }
-      res.writeHead(200, { 'Content-Type': f.endsWith('.html') ? 'text/html; charset=utf-8' : 'application/octet-stream' });
+      res.writeHead(200, { 'Content-Type': { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript' }[path.extname(f)] || 'application/octet-stream' });
       fs.createReadStream(f).pipe(res);
     }).listen(0, () => ok(s));
   });
 }
 
 // Ouvre l'app dans un onglet neuf, avec un état de compte donné (null = nouveau compte) et une session ou non
-async function ouvrir(navigateur, base, { theme = 'light', etat = ETAT, session = true, local = {}, activites = null, polar = { configure: true, connecte: false }, adresse = '/index.html', garminExpire = false } = {}) {
+async function ouvrir(navigateur, base, { theme = 'light', etat = ETAT, session = true, local = {}, activites = null, polar = { configure: true, connecte: false }, adresse = '/index.html', garminExpire = false, carte = 'gps' } = {}) {
   const erreurs = [], verifs = [];
   const page = await navigateur.newPage({ viewport: { width: 390, height: 844 }, colorScheme: theme });
   // CLOACH_LENTEUR=4 : processeur ralenti 4 fois, pour vérifier que les tests tiennent sur une machine lente comme celle de GitHub
@@ -133,6 +142,12 @@ async function ouvrir(navigateur, base, { theme = 'light', etat = ETAT, session 
     if (garminExpire && u.includes('/garmin/connexion')) { garminExpire = false; return r.fulfill({ json: { connecte: true, nom: 'Test' } }); }
     if (garminExpire && u.includes('/garmin/etat')) return r.fulfill({ json: { connecte: true, expire: true, admin: false } });
     if (garminExpire && u.includes('/garmin/')) return r.fulfill({ status: 400, json: { erreur: 'Ta connexion à Garmin a expiré : rebranche ton compte Garmin (Profil → Garmin) pour reprendre l\'import.', expire: true } });
+    if (u.includes('/garmin/carte')) {
+      const corps = JSON.parse(r.request().postData() || '{}');
+      CARTES_DEMANDEES.push(corps);
+      if (carte === 'sans-gps') return r.fulfill({ json: { ...CARTE, gps: false, points: PARCOURS.map(([d, alt]) => [d, alt, null, null]) } });
+      return r.fulfill({ json: CARTE });
+    }
     if (u.includes('/garmin/repartition')) return r.fulfill({ json: REPARTITION });
     if (u.includes('/garmin/records')) return r.fulfill({ json: { records: [] } });
     if (u.includes('/garmin/zones')) {
@@ -342,6 +357,38 @@ async function casParticuliers(navigateur, base) {
     await page.fill('#g-mdp', 'motdepasse');
     await page.click('#btnGarminValider');
     await attendu('après rebranchement : Garmin branché, plus d\'alerte', () => page.$eval('#blocGarmin', (e) => e.textContent.includes('branché') && !e.textContent.includes('expiré')));
+  });
+
+  // Carte et profil d'une sortie : ouverture, déplacement sur le profil, meilleur effort en montée, fermeture
+  for (const theme of ['light', 'dark']) {
+    await cas(`carte d'une sortie ${theme}`, { etat: ETAT, theme }, async ({ page, attendu }) => {
+      const avant = CARTES_DEMANDEES.length;
+      await page.click('#carteJour [data-carte]');
+      await attendu('carte : fond, tracé coloré selon la pente', () => page.$eval('#carteGps', (e) => !e.hidden && e.querySelectorAll('path.trace').length >= 3 && !!e.querySelector('path.pente-m2') && !!e.querySelector('path.pente-d2')));
+      await attendu('fond IGN en France', () => page.$eval('#carteGps', (e) => e.textContent.includes('© IGN')));
+      await attendu('profil coloré', () => page.$$eval('#profilCarte polygon', (p) => p.length >= 3));
+      await attendu('sport envoyé au serveur', () => CARTES_DEMANDEES[avant]?.sport === 'course');
+      await page.$eval('#profilCarte input', (i) => { i.value = 4000; i.dispatchEvent(new Event('input')); });
+      await attendu('point du profil : km, altitude et pente', () => page.$eval('#texteProfil', (e) => /Km 4 · 700 m d'altitude · pente 10 %/.test(e.textContent)));
+      await attendu('point sur la carte', () => page.$('#carteGps .point-carte'));
+      await page.click('#effortsCarte [data-duree-effort="300"]');
+      await attendu('effort de 5 min : valeur et place', () => page.$eval('#detailEffort', (e) => /1.080 m\/h pendant 5 min, du km 3 au km 3,9/.test(e.textContent)));
+      await attendu('effort surligné sur la carte et le profil', () => page.evaluate(() => !!document.querySelector('#carteGps path.trace.effort') && !!document.querySelector('#profilCarte .crete.effort')));
+      await page.click('#effortsCarte [data-mesure-effort="puissance"]');
+      await attendu('mesure sans cette durée : retour à toute la sortie', () => page.evaluate(() => !document.querySelector('#carteGps path.trace.effort') && document.querySelector('[data-duree-effort=""]').getAttribute('aria-pressed') === 'true'));
+      await attendu('pas de défilement horizontal dans la fenêtre', () => page.$eval('#dlgCarte', (d) => d.scrollWidth <= d.clientWidth + 1));
+      if (process.env.CAPTURES) { await page.click('#effortsCarte [data-mesure-effort="vam"]'); await page.screenshot({ path: `${process.env.CAPTURES}/carte-${theme}.png` }); await page.click('#effortsCarte [data-duree-effort="300"]'); await page.screenshot({ path: `${process.env.CAPTURES}/effort-${theme}.png` }); }
+      await page.click('#btnCarteFermer');
+      await attendu('fermeture : carte retirée', () => page.evaluate(() => !document.querySelector('#dlgCarte').open && !document.querySelector('#carteGps .leaflet-pane')));
+      await page.click('#carteJour [data-carte]');
+      await attendu('réouverture sans nouvel appel au serveur', () => page.$eval('#carteGps', (e) => !e.hidden && !!e.querySelector('path.trace')));
+      await attendu('un seul appel par sortie', () => CARTES_DEMANDEES.length === avant + 1);
+    });
+  }
+  await cas('sortie sans GPS', { etat: ETAT, carte: 'sans-gps' }, async ({ page, attendu }) => {
+    await page.click('#carteJour [data-carte]');
+    await attendu('sans GPS : profil seul, avec une explication', () => page.evaluate(() => document.querySelector('#carteGps').hidden && !!document.querySelector('#profilCarte polygon') && document.querySelector('#statutCarte').textContent.includes('Pas de GPS')));
+    await attendu('sans GPS : Leaflet pas chargé', () => page.evaluate(() => !window.L));
   });
 
   // Plan long : pas de relance

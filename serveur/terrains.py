@@ -163,11 +163,13 @@ def version(sport: str | None) -> int:
 
 def _meilleurs_efforts(s: dict[str, list[Any]], lisse: list[float], mouvement: list[float],
                        segments: list[tuple[int, int]], descente: bool = False,
-                       coef: list[float] | None = None) -> dict[str, dict[str, float]]:
+                       coef: list[float] | None = None,
+                       places: dict[str, dict[str, tuple[int, int]]] | None = None) -> dict[str, dict[str, float]]:
     """Pour chaque durée, la puissance, la vitesse et la VAM les plus hautes tenues d'un seul tenant à
     l'intérieur des segments d'un terrain (chaque mesure pour elle-même, comme une courbe de puissance).
     Avec `coef` (coût de la pente point par point, course seulement) : aussi la meilleure VAP, gardée en
-    vitesse équivalente à plat (vitesse_vap, m/s) pour que « plus haut » reste « meilleur »."""
+    vitesse équivalente à plat (vitesse_vap, m/s) pour que « plus haut » reste « meilleur ».
+    `places`, s'il est donné, reçoit les points de début et de fin de chaque effort (carte.py)."""
     meilleurs: dict[str, dict[str, float]] = {}
     signe = -1 if descente else 1
     for debut, fin in segments:
@@ -187,6 +189,7 @@ def _meilleurs_efforts(s: dict[str, list[Any]], lisse: list[float], mouvement: l
             if temps[-1] < duree:
                 break
             m = meilleurs.setdefault(str(duree), {})
+            ou = places.setdefault(str(duree), {}) if places is not None else {}
             gauche = 0
             for droite in range(1, len(temps)):
                 # Fenêtre la plus courte qui dure au moins `duree`
@@ -199,16 +202,20 @@ def _meilleurs_efforts(s: dict[str, list[Any]], lisse: list[float], mouvement: l
                 vam = signe * (alt[droite] - alt[gauche]) / duree_fenetre * 3600
                 if vitesse > m.get("vitesse", 0):
                     m["vitesse"] = round(vitesse, 3)
+                    ou["vitesse"] = (debut + gauche, debut + droite)
                 if coef:
                     vitesse_vap = (equivalente[droite] - equivalente[gauche]) / duree_fenetre
                     if vitesse_vap > m.get("vitesse_vap", 0):
                         m["vitesse_vap"] = round(vitesse_vap, 3)
+                        ou["vitesse_vap"] = (debut + gauche, debut + droite)
                 if vam > m.get("vam", 0):
                     m["vam"] = round(vam)
+                    ou["vam"] = (debut + gauche, debut + droite)
                 if connu[droite] - connu[gauche] >= duree_fenetre * 0.9:
                     puissance = (energie[droite] - energie[gauche]) / (connu[droite] - connu[gauche])
                     if puissance > m.get("puissance", 0):
                         m["puissance"] = round(puissance)
+                        ou["puissance"] = (debut + gauche, debut + droite)
     return meilleurs
 
 
@@ -370,53 +377,67 @@ def _retirer(objet: Any, cles: set[str]) -> Any:
     return objet
 
 
-def analyser(details: dict[str, Any], sport: str = "course") -> dict[str, Any] | None:
-    """Analyse par terrain d'une sortie, ou None si son profil manque. À vélo (sport « velo »), même
-    découpage, sans ce qui n'a de sens qu'en course (foulée, VAP) ; cadence en tours par minute ; sur
-    home trainer (Zwift), la pente est virtuelle mais la résistance la suit : puissance et VAM restent
-    parlantes. Les meilleurs efforts « tout » servent aussi à estimer la FTP (voir puissance.py)."""
-    velo = sport == "velo"
+def preparer(details: dict[str, Any], velo: bool = False) -> dict[str, Any] | None:
+    """Séries d'une sortie prêtes à analyser : altitude lissée, temps en mouvement entre chaque point et le
+    précédent (0 à l'arrêt ou pendant une pause), tronçons (début, fin, longueur, temps, pente) et coût de la pente
+    de chaque point (celle de son tronçon), pour la VAP."""
     s = lire_series(details, velo)
     if not s:
         return None
     n = len(s["alt"])
     alt = s["alt"]
     lisse = [sum(alt[max(0, i - LISSAGE):i + LISSAGE + 1]) / len(alt[max(0, i - LISSAGE):i + LISSAGE + 1]) for i in range(n)]
-    # Temps en mouvement entre chaque point et le précédent (0 à l'arrêt ou pendant une pause)
     mouvement = [0.0] * n
     for i in range(1, n):
         dd, dt = s["dist"][i] - s["dist"][i - 1], s["temps"][i] - s["temps"][i - 1]
         if 0 < dt <= PAUSE_S and dd / dt >= VITESSE_ARRET:
             mouvement[i] = dt
-    # Meilleurs efforts sur toute la sortie, terrains confondus : pour les seuils de puissance
-    tout = _meilleurs_efforts(s, lisse, mouvement, [(0, n - 1)])
-
-    terrains = {t: _Cumul() for t in TERRAINS}
-    tranches = {(t, nom): _Cumul() for t in ("montee", "descente") for _, _, nom in TRANCHES}
+    # Même découpage que la VAP : pente mesurée par tronçons d'environ PAS_M mètres
+    troncons: list[tuple[int, int, float, float, float]] = []
+    coef = [1.0] * n
     debut = 0
-    plats: list[tuple[int, int]] = []  # tronçons plats qui se suivent, regroupés
-    coef = [1.0] * n  # coût de la pente de chaque point (celle de son tronçon), pour la meilleure VAP
-    plat_pt = [False] * n  # point d'un tronçon plat (allure aux seuils, zones.py)
     for i in range(1, n):
-        # Même découpage que la VAP : pente mesurée par tronçons d'environ PAS_M mètres
         if s["dist"][i] - s["dist"][debut] >= PAS_M or i == n - 1:
             troncon = s["dist"][i] - s["dist"][debut]
             temps = sum(mouvement[debut + 1:i + 1])
             if troncon > 0 and temps > 0:
                 pente = (lisse[i] - lisse[debut]) / troncon * 100
                 coef[debut + 1:i + 1] = [coefficient(pente)] * (i - debut)
-                terrain, tranche = _classer(pente)
-                mesures = _mesures(s, debut, i, mouvement)
-                terrains[terrain].ajouter(temps, troncon, pente, mesures)
-                if terrain == "plat":
-                    plat_pt[debut + 1:i + 1] = [True] * (i - debut)
-                    if plats and plats[-1][1] == debut:
-                        plats[-1] = (plats[-1][0], i)
-                    else:
-                        plats.append((debut, i))
-                if tranche:
-                    tranches[(terrain, tranche)].ajouter(temps, troncon, pente, mesures)
+                troncons.append((debut, i, troncon, temps, pente))
             debut = i
+    return {"s": s, "lisse": lisse, "mouvement": mouvement, "coef": coef, "troncons": troncons}
+
+
+def analyser(details: dict[str, Any], sport: str = "course") -> dict[str, Any] | None:
+    """Analyse par terrain d'une sortie, ou None si son profil manque. À vélo (sport « velo »), même
+    découpage, sans ce qui n'a de sens qu'en course (foulée, VAP) ; cadence en tours par minute ; sur
+    home trainer (Zwift), la pente est virtuelle mais la résistance la suit : puissance et VAM restent
+    parlantes. Les meilleurs efforts « tout » servent aussi à estimer la FTP (voir puissance.py)."""
+    velo = sport == "velo"
+    p = preparer(details, velo)
+    if not p:
+        return None
+    s, lisse, mouvement, coef = p["s"], p["lisse"], p["mouvement"], p["coef"]
+    n = len(lisse)
+    # Meilleurs efforts sur toute la sortie, terrains confondus : pour les seuils de puissance
+    tout = _meilleurs_efforts(s, lisse, mouvement, [(0, n - 1)])
+
+    terrains = {t: _Cumul() for t in TERRAINS}
+    tranches = {(t, nom): _Cumul() for t in ("montee", "descente") for _, _, nom in TRANCHES}
+    plats: list[tuple[int, int]] = []  # tronçons plats qui se suivent, regroupés
+    plat_pt = [False] * n  # point d'un tronçon plat (allure aux seuils, zones.py)
+    for debut, i, troncon, temps, pente in p["troncons"]:
+        terrain, tranche = _classer(pente)
+        mesures = _mesures(s, debut, i, mouvement)
+        terrains[terrain].ajouter(temps, troncon, pente, mesures)
+        if terrain == "plat":
+            plat_pt[debut + 1:i + 1] = [True] * (i - debut)
+            if plats and plats[-1][1] == debut:
+                plats[-1] = (plats[-1][0], i)
+            else:
+                plats.append((debut, i))
+        if tranche:
+            tranches[(terrain, tranche)].ajouter(temps, troncon, pente, mesures)
 
     total = sum(c.temps for c in terrains.values())
     if total < 300:

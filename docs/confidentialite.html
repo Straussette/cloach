@@ -69,6 +69,7 @@
       <li><b>L'historique de tes activités</b>, importé de Garmin, de Polar ou d'intervals.icu, ou des fichiers de sorties que tu déposes (FIT, GPX, TCX, archive Strava ; seules les sorties en sont gardées, pas les fichiers) : date, sport, nom, distance, durée, dénivelé, fréquence cardiaque moyenne et maximale, charge d'entraînement, puissance, calories, allures. Pour la course, le trail et le vélo, s'y ajoute une analyse par terrain (plat, montée, descente) : puissance, fréquence cardiaque, cadence, longueur de foulée, temps de contact au sol, meilleurs efforts par durée et montées détectées, calculée une fois à partir du profil détaillé de la sortie ; pour les sorties avec puissance, la meilleure puissance par durée (courbe de puissance donnée par Garmin).</li>
       <li><b>Tes zones d'entraînement</b> : seuils et zones de fréquence cardiaque, de puissance et d'allure, calculés à partir de tes sorties, et les corrections que tu y apportes. Pour l'« analyse fine » (DFA α1), Cloach lit chez Garmin le fichier d'origine de tes dernières sorties, en tire tes seuils, puis ne garde que ce résultat.</li>
       <li><b>Le profil détaillé de tes sorties</b> (distance, altitude, fréquence cardiaque, puissance, cadence point par point), en copie compressée et privée : il permet de recalculer tes analyses sans tout redemander à Garmin. Il est effacé avec ton compte.</li>
+      <li><b>Le tracé GPS des sorties Garmin dont tu ouvres la carte</b>, en copie compressée et privée, que seul ton compte peut afficher. Un tracé peut montrer où tu habites : Cloach ne le garde que pour les sorties dont tu ouvres « Carte et profil », et l'efface avec ton compte.</li>
       <li><b>Les 30 dernières versions de ton profil, de ton plan et de ton journal</b>, en copie de secours, pour pouvoir réparer une erreur. Elles sont effacées avec ton compte.</li>
       <li><b>Tes jetons d'accès Garmin</b>, chiffrés : ils permettent à Cloach de lire tes données Garmin et d'envoyer tes séances sur ta montre sans redemander ton mot de passe.</li>
       <li><b>Ton jeton d'accès Polar</b>, chiffré, si tu branches une montre Polar : il permet à Cloach de lire tes sorties Polar.</li>
@@ -94,6 +95,7 @@
       <li><b>Render</b> : le serveur qui relie Cloach à Garmin, à Polar et à Claude, aux États-Unis. Il ne garde rien sur disque : il lit et écrit dans la base Supabase.</li>
       <li><b>Resend</b> envoie les e-mails de Cloach (confirmation de compte, mot de passe oublié), depuis l'Irlande : il ne reçoit que ton adresse e-mail et le contenu de ces messages.</li>
       <li><b>GitHub Pages</b> sert la page de l'app. Elle ne reçoit pas tes données.</li>
+      <li><b>Les fonds de carte</b> viennent de l'IGN (en France) ou d'OpenStreetMap (ailleurs, ou si tu le choisis), seulement quand tu ouvres une carte. Ils voient l'adresse IP de ton appareil et la zone affichée, mais ne reçoivent ni ton tracé ni ton nom.</li>
     </ul>
   </div>
 
@@ -129,7 +131,7 @@
     <p>Cloach est un projet personnel en version d'essai, fourni sans garantie. Les conseils d'entraînement ne remplacent pas un avis médical : en cas de douleur ou de doute, consulte un professionnel de santé.</p>
   </div>
 
-  <p class="muted">Dernière mise à jour : 6 novembre 2026.</p>
+  <p class="muted">Dernière mise à jour : 27 décembre 2026.</p>
 </main>
 </body>
 </html>

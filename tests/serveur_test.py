@@ -376,6 +376,72 @@ verifier("tracé : 5 000 points au plus", len(trace_gps.alleger(pts * 10, 0.1)) 
 g = trace_gps.gpx(pts[:3], "Boucle <test>")
 verifier("tracé : GPX valide", g.startswith("<?xml") and g.count("<trkpt") == 3 and "Boucle &lt;test&gt;" in g and "<ele>540.0</ele>" in g)
 
+# ---------- Carte d'une sortie et place des meilleurs efforts en montée ----------
+import carte  # noqa: E402
+import terrains as _ter  # noqa: E402
+
+
+def _sortie(gps: bool = True) -> dict:
+    """1 km plat, 2 km à +10 % (plus vite du km 1,5 au km 2,4), 1 km plat ; un point par seconde."""
+    d, alt, lignes = 0.0, 500.0, []
+    t = 0
+    while d < 4000:
+        monte = 1000 <= d < 3000
+        v = 3.0 if monte and 1500 <= d < 2400 else 2.0 if monte else 3.5
+        lignes.append({"metrics": [d, alt, t, 300 if v == 3.0 else 200, 165 if v == 3.0 else 140] + ([45.0 + d / 111195, 6.0] if gps else [])})
+        d, alt, t = d + v, alt + (v / 10 if monte else 0), t + 1
+    cles = ["sumDistance", "directElevation", "sumElapsedDuration", "directPower", "directHeartRate"] + (["directLatitude", "directLongitude"] if gps else [])
+    return {"metricDescriptors": [{"key": k, "metricsIndex": i} for i, k in enumerate(cles)], "activityDetailMetrics": lignes}
+
+
+sortie = _sortie()
+trace = carte.positions(sortie)
+vue = carte.construire(sortie, trace, "trail")
+verifier("carte : au plus 700 points, du départ à l'arrivée", 300 < len(vue["points"]) <= carte.POINTS_CARTE and vue["points"][0][0] == 0 and vue["points"][-1][0] == vue["distance_m"])
+verifier("carte : position alignée sur la distance", vue["gps"] and all(abs(p[2] - (45.0 + p[0] / 111195)) < 1e-4 for p in vue["points"]))
+e300 = vue["efforts"]["vam"]["300"]
+verifier("carte : effort de 5 min placé sur la partie rapide", 1450 <= e300["de_m"] and e300["a_m"] <= 2450 and e300["puissance"] == 300 and e300["fc"] == 165)
+records = _ter.analyser(sortie, "course")["efforts"]["montee"]
+verifier("carte : mêmes valeurs que les records", all(abs(vue["efforts"]["vam"][d]["vam"] - m["vam"]) <= 1 for d, m in records.items())
+         and all(abs(60 / vue["efforts"]["vap"][d]["vap_min_km"] - m["vitesse_vap"] * 3.6) < 0.1 for d, m in records.items()))
+verifier("carte : pas de VAP à vélo ni à ski", "vap" not in carte.construire(sortie, trace, "velo")["efforts"] and "vap" not in carte.construire(sortie, trace, "ski_rando")["efforts"])
+sans = carte.construire(_sortie(False), carte.positions(_sortie(False)), "trail")
+verifier("carte : sans GPS, le profil seul", not sans["gps"] and sans["points"][5][2] is None and sans["efforts"]["vam"])
+verifier("carte : sans profil, indisponible", "indisponible" in carte.construire({}, [], "trail"))
+poly_c = {**_sortie(False), "geoPolylineDTO": {"polyline": [{"lat": 45 + i / 1000, "lon": 6} for i in range(37)]}}
+verifier("carte : à défaut, tracé ramené à la distance de la montre", abs(carte.positions(poly_c)[-1][0] - 4000) < 5)
+
+
+class _BaseSeries:
+    def __init__(self):
+        self.series = {}
+
+    def lire_serie(self, uid, ident):
+        return self.series.get((uid, ident))
+
+    def ecrire_serie(self, uid, ident, contenu):
+        self.series[(uid, ident)] = contenu
+
+
+import garmin as _gm  # noqa: E402
+_gc = _gm.Garmins(_BaseSeries(), set())
+_appels = []
+_gc.appeler = lambda uid, nom, *args: _appels.append(args) or sortie
+_v1, _v2 = _gc.carte("u1", "123", "trail"), _gc.carte("u1", "123", "trail")
+verifier("carte : tracé gardé, plus d'appel à Garmin ensuite", _v1 == _v2 and _v1["gps"] and len(_appels) == 2 and ("u1", "123.gps") in _gc.base.series)
+verifier("carte : la copie du profil reste sans coordonnées", b"directLatitude" not in __import__("gzip").decompress(_gc.base.series[("u1", "123")]))
+
+
+def _expire(*_):
+    raise _gm.ConnexionExpiree(_gm.EXPIREE)
+
+
+del _gc.base.series[("u1", "123.gps")]
+_gc.appeler = _expire
+_v3 = _gc.carte("u1", "123", "trail")
+verifier("carte : connexion expirée, le profil gardé reste affiché", _v3["trace_manque"] == "expire" and not _v3["gps"] and len(_v3["points"]) > 300)
+verifier("carte : une sortie importée d'un fichier n'appelle pas Garmin", "indisponible" in _gc.carte("u1", "fichier-abc", "trail"))
+
 # ---------- Demande d'avis envoyée par l'app ----------
 from datetime import datetime as _dt  # noqa: E402
 

@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icones/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icones/icone-192.png">
 <link rel="manifest" href="manifest.json">
-<meta name="app-version" content="2026-12-25.1">
+<meta name="app-version" content="2026-12-27.1">
 <title>Cloach</title>
 <style>
   /* ---------- Couleurs (clair / sombre) ---------- */
@@ -24,6 +24,7 @@
     --voile-clair:rgba(255,255,255,.16); --voile:rgba(0,0,0,.45);
     --serie-1:#008a7e; --serie-2:#d9581a; --serie-3:#7b5cc4; --serie-autre:#8a9593;
     --zone-1:#9aa9b2; --zone-2:#2f9e5b; --zone-3:#d9a10b; --zone-4:#e36c2a; --zone-5:#c92f3a;
+    --pente-d3:#2a4a9c; --pente-d2:#1c6cc0; --pente-d1:#5598e7; --pente-0:#7d8a87; --pente-m1:#ec835a; --pente-m2:#cf3b34; --pente-m3:#8e1b3a;
     color-scheme:light;
   }
   @media (prefers-color-scheme: dark) {
@@ -33,6 +34,7 @@
       --ok:#4fb378; --alerte:#f07b74; --attention:#e3a25a; --voile-clair:rgba(255,255,255,.14); --voile:rgba(0,0,0,.6);
       --serie-1:#1f9e91; --serie-2:#e0703a; --serie-3:#9a7fe0; --serie-autre:#6f7c79;
       --zone-1:#6f8189; --zone-2:#44b16f; --zone-3:#e8b730; --zone-4:#f0843f; --zone-5:#ec5a5f;
+    --pente-d3:#6477d6; --pente-m3:#c2436f;
     }
   }
   :root[data-theme="dark"] {
@@ -41,6 +43,7 @@
     --ok:#4fb378; --alerte:#f07b74; --attention:#e3a25a; --voile-clair:rgba(255,255,255,.14); --voile:rgba(0,0,0,.6);
     --serie-1:#1f9e91; --serie-2:#e0703a; --serie-3:#9a7fe0; --serie-autre:#6f7c79;
     --zone-1:#6f8189; --zone-2:#44b16f; --zone-3:#e8b730; --zone-4:#f0843f; --zone-5:#ec5a5f;
+    --pente-d3:#6477d6; --pente-m3:#c2436f;
   }
 
   * { box-sizing:border-box; }
@@ -363,6 +366,32 @@
   .record .quand { grid-column:1 / -1; font-size:.8rem; color:var(--muted); }
   .cellule-record { background:none; border:0; padding:0; font:inherit; color:inherit; text-align:right; cursor:pointer; width:100%; }
   .lien-garmin-connect { display:inline-block; font-size:.8rem; margin-top:4px; }
+
+  /* ---------- Carte et profil d'une sortie ---------- */
+  .lien-carte { display:block; border:0; background:none; color:var(--accent); font:inherit; font-size:.88rem; font-weight:600; padding:6px 0; cursor:pointer; text-align:left; }
+  #dlgCarte { width:min(720px, calc(100% - 16px)); max-height:calc(100dvh - 16px); }
+  .corps-carte { padding:14px; display:grid; gap:12px; grid-template-columns:minmax(0, 1fr); }
+  #statutCarte:empty { display:none; }
+  .tete-carte { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; }
+  .carte-gps { height:38vh; height:38dvh; min-height:200px; border-radius:12px; overflow:hidden; isolation:isolate; border:1px solid var(--border); }
+  .carte-gps path.trace { stroke:var(--c); }
+  .carte-gps path.trace.effort { stroke:var(--vif); }
+  .pente-d3 { --c:var(--pente-d3); } .pente-d2 { --c:var(--pente-d2); } .pente-d1 { --c:var(--pente-d1); } .pente-0 { --c:var(--pente-0); }
+  .pente-m1 { --c:var(--pente-m1); } .pente-m2 { --c:var(--pente-m2); } .pente-m3 { --c:var(--pente-m3); }
+  .boite-profil { position:relative; }
+  .boite-profil svg { display:block; width:100%; height:auto; }
+  .boite-profil polygon { fill:var(--c); stroke:var(--c); stroke-width:.4; }
+  .boite-profil .crete { fill:none; stroke:var(--text); stroke-width:1.2; }
+  .boite-profil .crete.effort { stroke:var(--vif); stroke-width:3; }
+  .boite-profil .voile-profil { fill:var(--surface); opacity:.72; }
+  .boite-profil .repere { stroke:var(--border); }
+  .boite-profil .curseur { stroke:var(--text); }
+  .boite-profil circle { fill:var(--text); stroke:var(--surface); stroke-width:2; }
+  .boite-profil text { fill:var(--muted); font-size:10px; }
+  .boite-profil input { position:absolute; top:0; height:100%; width:auto; margin:0; padding:0; opacity:0; cursor:pointer; touch-action:pan-y; }
+  .boite-profil:has(input:focus-visible) { outline:2px solid var(--accent); border-radius:6px; }
+  .legende-pentes { display:flex; flex-wrap:wrap; gap:4px 10px; font-size:.75rem; color:var(--muted); }
+  .legende-pentes span::before { content:""; display:inline-block; width:10px; height:10px; border-radius:3px; background:var(--c); margin-right:4px; }
 
   /* ---------- Selon le relief (« Par terrain ») ---------- */
   table.terrains { width:100%; border-collapse:collapse; font-size:.88rem; font-variant-numeric:tabular-nums; }
@@ -801,6 +830,18 @@
   </form>
 </dialog>
 
+<!-- Carte et profil d'une sortie -->
+<dialog id="dlgCarte" aria-labelledby="titreCarte">
+  <div class="corps-carte">
+    <div class="tete-carte"><div><h2 id="titreCarte" style="margin:0"></h2><div class="muted petit" id="metaCarte"></div></div>
+      <button class="btn discret" type="button" id="btnCarteFermer">Fermer</button></div>
+    <p class="statut" id="statutCarte" role="status"></p>
+    <div class="carte-gps" id="carteGps" role="region" aria-label="Carte de la sortie" hidden></div>
+    <div id="profilCarte"></div>
+    <div id="effortsCarte"></div>
+  </div>
+</dialog>
+
 <!-- Connexion à Garmin -->
 <dialog id="dlgGarmin">
   <form class="dlg" id="formGarmin">
@@ -867,6 +908,16 @@ if (APERCU) {
     const orig = proto[m];
     proto[m] = function (...a) { if (this !== window.localStorage) return orig.apply(this, a); };
   }
+  // Boucle inventée de 12 km dans les Alpes : une montée du km 3 au km 7, puis la descente (carte seulement avec Garmin)
+  const carteA = (gps) => {
+    const effort = (de_m, a_m, duree_s) => ({ de_m, a_m, duree_s, denivele_m: Math.round((a_m - de_m) / 8), pente: 12.5, vam: Math.round((a_m - de_m) / 8 / duree_s * 3600), vap_min_km: 4.6, puissance: 290, fc: 162, fc_max: 170 });
+    return { distance_m: 12000, gps, efforts: { vam: { 60: effort(3400, 3560, 60), 300: effort(4000, 4750, 300), 600: effort(3800, 5200, 600) } },
+      points: Array.from({ length: 481 }, (_, i) => {
+        const d = i * 25, t = (d / 12000) * 2 * Math.PI;
+        const alt = 1040 + (d < 3000 ? d / 60 : d < 7000 ? 50 + (d - 3000) / 8 : 550 - (d - 7000) * 0.11) + 6 * Math.sin(d / 300);
+        return [d, alt, gps ? 45.93 + 0.013 * Math.sin(t) + 0.002 * Math.sin(5 * t) : null, gps ? 6.88 + 0.02 * Math.cos(t) + 0.002 * Math.sin(7 * t) : null];
+      }) };
+  };
   // Réseau : Supabase et le serveur Cloach reçoivent des réponses fictives, rien ne part
   const fetchReel = window.fetch.bind(window);
   const reponse = (corps, statut = 200) => new Response(JSON.stringify(corps), { status: statut, headers: { 'Content-Type': 'application/json' } });
@@ -886,6 +937,7 @@ if (APERCU) {
       if (chemin.startsWith('/garmin/repartition')) return reponse({ semaines: [], total: [0, 0, 0, 0, 0] });
       if (chemin.startsWith('/garmin/records')) return reponse({ records: [] });
       if (chemin.includes('/importer')) return reponse(chemin.startsWith('/fichiers') ? { importees: 0, doublons: 0, illisibles: 0 } : { nombre: 0 });
+      if (chemin.startsWith('/garmin/carte')) return reponse(carteA(APERCU === 'garmin'));
       if (chemin.startsWith('/garmin/forme')) return reponse({ jour: jourA(0) });
       return reponse({ erreur: 'Mode aperçu : rien n\'est envoyé au serveur.' }, 400);
     }
@@ -1623,7 +1675,7 @@ function htmlLienGarmin(s) {
   const c = (s.activite && etat.commentaires?.[s.activite]) || { ressenti: s.ressenti, notes: s.commentaire };
   const ligne = a ? `<div class="lien-garmin">⌚ ${esc([a.nom, a.distance_km ? `${nombre(Number(a.distance_km), 1)} km` : '', a.duree_min ? dureeLisible(Math.round(a.duree_min)) : ''].filter(Boolean).join(' · '))}</div>` : '';
   const avis = c.ressenti || c.notes ? `<div class="commentaire">${c.ressenti ? `Ressenti ${esc(c.ressenti)}/5. ` : ''}${esc(c.notes || '')}</div>` : '';
-  return ligne + avis + htmlAvisCoach(s.activite, a, a ? null : s);
+  return ligne + (a ? htmlLienCarte(a) : '') + avis + htmlAvisCoach(s.activite, a, a ? null : s);
 }
 
 // VAP calculée à la demande (une fois par activité, puis gardée en base) pour les sorties affichées
@@ -1671,7 +1723,7 @@ function htmlActivite(a) {
   const avis = c ? `<div class="commentaire">${c.ressenti ? `Ressenti ${esc(c.ressenti)}/5. ` : ''}${esc(c.notes || '')}</div>` : '';
   return `<div class="seance fait-garmin">
     <div class="icone" title="${esc(sport.nom)}">${sport.icone}</div>
-    <div><div class="titre">${esc(a.nom || sport.nom)}</div><div class="meta">${meta}</div>${htmlBadges(a)}${notes}${avis}${htmlAvisCoach(a.id, a)}
+    <div><div class="titre">${esc(a.nom || sport.nom)}</div><div class="meta">${meta}</div>${htmlBadges(a)}${htmlLienCarte(a)}${notes}${avis}${htmlAvisCoach(a.id, a)}
       ${/^\d+$/.test(a.id) ? `<a class="lien-garmin-connect" href="https://connect.garmin.com/modern/activity/${esc(a.id)}" target="_blank" rel="noopener">Ouvrir dans Garmin Connect ↗</a>` : ''}</div>
     <div><button class="etat-seance" type="button" data-commenter="${esc(a.id)}" title="Ajouter un commentaire">💬</button></div>
   </div>`;
@@ -1687,6 +1739,231 @@ function htmlNote(n) {
     <div><button class="btn danger" type="button" data-supprimer-note="${esc(n.id)}" aria-label="Supprimer">✕</button></div>
   </div>`;
 }
+
+/* ---------- Carte et profil d'une sortie ---------- */
+// Bouton sous chaque sortie dehors : la carte (Leaflet, copie dans docs/leaflet, chargée au premier besoin), le profil
+// coloré selon la pente et les meilleurs efforts en montée, placés par le serveur (route /garmin/carte, carte.py)
+const SPORTS_CARTE = new Set(['course', 'trail', 'velo', 'ski_rando']);
+const carteUtile = (a) => SPORTS_CARTE.has(a.sport) && Number(a.distance_km) > 0 && !/virtual|indoor|treadmill/.test(a.type || '');
+const htmlLienCarte = (a) => (carteUtile(a) ? `<button type="button" class="lien-carte" data-carte="${esc(a.id)}">${/^\d+$/.test(a.id) ? '🗺️ Carte et profil' : '📈 Profil'}</button>` : '');
+const FONDS_CARTE = {
+  ign: { nom: 'Plan IGN (France)', attribution: '© IGN', url: 'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/png&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}' },
+  osm: { nom: 'OpenStreetMap', attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' },
+};
+// Contours grossiers (lat, lon) de la métropole et de la Corse : le plan IGN n'est détaillé qu'en France. Près d'une
+// frontière, l'athlète peut changer de fond avec le bouton de la carte
+const FRANCE = [
+  [[51.1, 2.5], [50.1, 4.2], [49.5, 5.8], [49.0, 8.2], [47.6, 7.6], [46.4, 6.1], [46.4, 6.8], [45.9, 7.05], [45.1, 6.7], [44.1, 7.7], [43.7, 7.5], [42.9, 6.2], [43.2, 3.3], [42.4, 3.2], [42.7, 0.6], [43.3, -1.8], [46.0, -1.6], [47.2, -3.2], [47.9, -5.2], [48.8, -4.8], [48.8, -2.2], [49.8, -2.0], [49.8, 0.0], [51.0, 1.5]],
+  [[43.1, 9.3], [43.0, 9.6], [41.4, 9.4], [41.3, 9.1], [42.3, 8.4]],
+];
+const dansPolygone = ([lat, lon], poly) => poly.reduce((dedans, [la, lo], i) => {
+  const [lb, lp] = poly[(i || poly.length) - 1];
+  return (la > lat) !== (lb > lat) && lon < ((lp - lo) * (lat - la)) / (lb - la) + lo ? !dedans : dedans;
+}, false);
+const enFrance = (p) => FRANCE.some((poly) => dansPolygone(p, poly));
+
+let promesseLeaflet = null;
+function chargerLeaflet() {
+  promesseLeaflet ||= Promise.all([['link', { rel: 'stylesheet', href: 'leaflet/leaflet.css' }], ['script', { src: 'leaflet/leaflet.js' }]].map(([balise, attributs]) => new Promise((ok, non) => {
+    const e = Object.assign(document.createElement(balise), attributs);
+    e.onload = ok;
+    e.onerror = () => { e.remove(); non(new Error('la carte ne se charge pas (hors ligne ?)')); };
+    document.head.append(e);
+  }))).catch((e) => { promesseLeaflet = null; throw e; });
+  return promesseLeaflet;
+}
+
+// Pentes : mêmes tranches que l'analyse par terrain (2, 6 et 12 %), en montée (m) et en descente (d)
+const PENTES = { m1: 'montée 2-6 %', m2: '6-12 %', m3: '12 % et +', 0: 'plat', d1: 'descente 2-6 %', d2: '6-12 %', d3: '12 % et +' };
+function classePente(pente) {
+  const n = [2, 6, 12].filter((x) => Math.abs(pente) > x).length;
+  return n ? (pente > 0 ? 'm' : 'd') + n : '0';
+}
+// Point du parcours à une distance donnée : [distance, altitude, latitude, longitude]
+function pointA(points, d) {
+  if (d <= points[0][0]) return points[0];
+  const i = points.findIndex((p) => p[0] >= d);
+  if (i < 0) return points.at(-1);
+  const a = points[i - 1], b = points[i], t = (d - a[0]) / (b[0] - a[0] || 1);
+  return a.map((x, k) => (k === 0 ? d : x === null || b[k] === null ? null : x + t * (b[k] - x)));
+}
+const pointsEntre = (points, de, a) => [pointA(points, de), ...points.filter((p) => p[0] > de && p[0] < a), pointA(points, a)];
+const penteEntre = (a, b) => (b[0] > a[0] ? ((b[1] - a[1]) / (b[0] - a[0])) * 100 : 0);
+// Pente mesurée sur 60 m au moins, plus sur une longue sortie (points plus espacés)
+const penteA = (points, d, demi = Math.max(30, (points.at(-1)[0] - points[0][0]) / 400)) => penteEntre(pointA(points, d - demi), pointA(points, d + demi));
+// Parcours découpé en morceaux de même pente ; les morceaux trop courts pour se voir rejoignent le précédent
+function morceauxPente(points) {
+  const mini = (points.at(-1)[0] - points[0][0]) / 120, liste = [];
+  const joindre = (classe, pts) => {
+    const d = liste.at(-1);
+    if (d && (d.classe === classe || pts.at(-1)[0] - pts[0][0] < mini)) d.points.push(...pts.slice(1)); else liste.push({ classe, points: [...pts] });
+  };
+  let cours = null;
+  for (let i = 1; i < points.length; i++) {
+    const classe = classePente(penteA(points, (points[i - 1][0] + points[i][0]) / 2));
+    if (cours?.classe === classe) cours.points.push(points[i]);
+    else { if (cours) joindre(cours.classe, cours.points); cours = { classe, points: [points[i - 1], points[i]] }; }
+  }
+  if (cours) joindre(cours.classe, cours.points);
+  return liste;
+}
+
+const MESURES_CARTE = {
+  vam: ['VAM', (e) => `${nombre(e.vam)} m/h`],
+  vap: ['VAP', (e) => `VAP ${formatAllure(e.vap_min_km)}`],
+  puissance: ['Puissance', (e) => `${nombre(e.puissance)} W`],
+};
+const dureeEffort = (s) => (s < 60 ? `${s} s` : s < 3600 ? `${s / 60} min` : `${s / 3600} h`);
+const cartesLues = new Map(); // le temps de la page seulement : aucun tracé gardé sur l'appareil
+let vueCarte = null;
+const effortChoisi = () => vueCarte?.d?.efforts?.[vueCarte.mesure]?.[vueCarte.duree] || null;
+
+async function ouvrirCarte(id) {
+  const a = activites.find((x) => x.id === id);
+  if (!a) return;
+  fermerCarte();
+  const v = vueCarte = { a, mesure: 'vam', duree: null, position: null };
+  $('#titreCarte').textContent = a.nom || SPORTS[a.sport]?.nom || 'Sortie';
+  $('#metaCarte').textContent = [dateLisible(a.jour, false), `${nombre(Number(a.distance_km), 1)} km`, a.denivele_m ? `${nombre(Number(a.denivele_m))} m D+` : ''].filter(Boolean).join(' · ');
+  statut($('#statutCarte'), 'Lecture du parcours… (jusqu\'à 30 secondes si le serveur dormait)');
+  $('#dlgCarte').showModal();
+  try {
+    const d = cartesLues.get(id) || await appelerServeur('garmin/carte', { id, sport: a.sport });
+    if (vueCarte !== v) return;
+    if (d.indisponible) return statut($('#statutCarte'), d.indisponible);
+    if (d.trace_manque === 'expire') signalerGarminExpire(true);
+    if (!d.trace_manque) cartesLues.set(id, d);
+    v.d = d;
+    v.mesure = Object.keys(MESURES_CARTE).find((m) => d.efforts?.[m]) || 'vam';
+    v.morceaux = morceauxPente(d.points);
+    statut($('#statutCarte'), d.gps ? '' : d.trace_manque === 'expire' ? 'Carte indisponible : ta connexion à Garmin a expiré. Rebranche-la dans le Profil.'
+      : d.trace_manque ? 'Garmin ne donne pas la carte pour le moment : réessaie plus tard. Voici le profil.'
+        : /^\d+$/.test(id) ? 'Pas de GPS sur cette sortie : voici son profil.' : 'La carte existe seulement pour les sorties Garmin : voici le profil.');
+    dessinerProfil();
+    dessinerEfforts();
+    if (!d.gps) return;
+    await chargerLeaflet();
+    if (vueCarte !== v) return;
+    creerCarte();
+  } catch (e) {
+    if (vueCarte === v) statut($('#statutCarte'), 'Échec : ' + e.message, true);
+  }
+}
+function fermerCarte() {
+  vueCarte?.carte?.remove();
+  vueCarte = null;
+  $('#carteGps').hidden = true;
+  $('#profilCarte').innerHTML = $('#effortsCarte').innerHTML = '';
+}
+$('#btnCarteFermer').onclick = () => $('#dlgCarte').close();
+$('#dlgCarte').addEventListener('close', fermerCarte);
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-carte]'); if (b) ouvrirCarte(b.dataset.carte); });
+
+const latLon = (points) => points.map((p) => [p[2], p[3]]);
+function creerCarte() {
+  const { d } = vueCarte, boite = $('#carteGps');
+  boite.hidden = false;
+  const carte = vueCarte.carte = L.map(boite, { zoomSnap: 0.5, zoomControl: false });
+  L.control.zoom({ zoomInTitle: 'Agrandir', zoomOutTitle: 'Réduire' }).addTo(carte);
+  carte.attributionControl.setPrefix(false);
+  const fonds = Object.fromEntries(Object.entries(FONDS_CARTE).map(([k, f]) => [k, L.tileLayer(f.url, { maxZoom: 18, attribution: f.attribution })]));
+  const milieu = pointA(d.points, d.distance_m / 2);
+  fonds[[d.points[0], milieu].every((p) => enFrance([p[2], p[3]])) ? 'ign' : 'osm'].addTo(carte);
+  L.control.layers(Object.fromEntries(Object.entries(fonds).map(([k, f]) => [FONDS_CARTE[k].nom, f]))).addTo(carte);
+  boite.querySelector('.leaflet-control-layers-toggle').title = 'Fond de carte';
+  carte.fitBounds(latLon(d.points), { padding: [20, 20], animate: false });
+  dessinerTrace();
+}
+// Sans effort choisi, le tracé prend les couleurs de la pente ; avec un effort, il s'efface derrière la portion
+function dessinerTrace(cadrer = false) {
+  const { carte, d, morceaux } = vueCarte;
+  if (!carte) return;
+  vueCarte.calque?.remove();
+  const g = vueCarte.calque = L.featureGroup().addTo(carte), e = effortChoisi();
+  const ligne = (points, options) => L.polyline(latLon(points), { smoothFactor: 0.5, interactive: false, ...options }).addTo(g);
+  ligne(d.points, { color: '#fff', weight: 8, opacity: 0.9 });
+  if (e) {
+    ligne(d.points, { weight: 4, opacity: 0.8, className: 'trace pente-0' });
+    const portion = pointsEntre(d.points, e.de_m, e.a_m);
+    ligne(portion, { color: '#fff', weight: 11 });
+    const l = ligne(portion, { weight: 7, className: 'trace effort' });
+    if (cadrer) carte.fitBounds(l.getBounds(), { padding: [40, 40], maxZoom: 16, animate: false });
+  } else {
+    morceaux.forEach((m) => ligne(m.points, { weight: 5, lineCap: 'butt', className: `trace pente-${m.classe}` }));
+    if (cadrer) carte.fitBounds(latLon(d.points), { padding: [20, 20], animate: false });
+  }
+  L.circleMarker([d.points[0][2], d.points[0][3]], { radius: 7, color: '#14211f', weight: 3, fillColor: '#fff', fillOpacity: 1 }).bindTooltip('Départ').addTo(g);
+  placerCurseur();
+}
+function placerCurseur() {
+  const { carte, d, position } = vueCarte;
+  if (!carte) return;
+  vueCarte.point?.remove();
+  if (position === null) return;
+  const p = pointA(d.points, position), ici = [p[2], p[3]];
+  vueCarte.point = L.circleMarker(ici, { radius: 8, color: '#fff', weight: 3, fillColor: '#14211f', fillOpacity: 1, interactive: false, className: 'point-carte' }).addTo(carte);
+  if (!carte.getBounds().pad(-0.05).contains(ici)) carte.panTo(ici, { animate: false });
+}
+
+const PC = { l: 340, h: 140, g: 42, d: 8, haut: 10, bas: 20 };
+function dessinerProfil() {
+  const { d, morceaux } = vueCarte, e = effortChoisi();
+  const alts = d.points.map((p) => p[1]), bas = Math.min(...alts), haut = Math.max(...alts);
+  const marge = Math.max(0, 100 - (haut - bas)) / 2; // 100 m de haut au moins : une sortie plate ne ressemble pas à une montagne
+  const d0 = d.points[0][0], etendue = d.points.at(-1)[0] - d0 || 1, sol = PC.h - PC.bas;
+  const x = (m) => PC.g + ((m - d0) / etendue) * (PC.l - PC.g - PC.d);
+  const y = (alt) => sol - ((alt - bas + marge + 5) / (haut - bas + 2 * marge + 5)) * (sol - PC.haut);
+  const suite = (pts) => pts.map((p) => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join(' ');
+  const pas = [1, 2, 5, 10, 20, 50].find((s) => etendue / 1000 / s <= 6) || 100;
+  const kms = Array.from({ length: Math.floor(etendue / 1000 / pas) + 1 }, (_, i) => i * pas);
+  const voile = (de, a) => `<rect class="voile-profil" x="${x(de).toFixed(1)}" y="0" width="${Math.max(0, x(a) - x(de)).toFixed(1)}" height="${sol}"/>`;
+  $('#profilCarte').innerHTML = `<div class="boite-profil"><svg viewBox="0 0 ${PC.l} ${PC.h}" role="img" aria-label="Profil : de ${Math.round(bas)} à ${Math.round(haut)} m d'altitude">
+      ${[bas, haut].map((alt) => `<line class="repere" x1="${PC.g}" x2="${PC.l - PC.d}" y1="${y(alt)}" y2="${y(alt)}"/>`).join('')}
+      ${(haut - bas > 15 ? [bas, haut] : [haut]).map((alt) => `<text x="${PC.g - 4}" y="${y(alt) + 3}" text-anchor="end">${nombre(Math.round(alt))} m</text>`).join('')}
+      ${morceaux.map((m) => `<polygon class="pente-${m.classe}" points="${x(m.points[0][0]).toFixed(1)},${sol} ${suite(m.points)} ${x(m.points.at(-1)[0]).toFixed(1)},${sol}"/>`).join('')}
+      <polyline class="crete" points="${suite(d.points)}"/>
+      ${e ? `${voile(d0, e.de_m)}${voile(e.a_m, d.points.at(-1)[0])}<polyline class="crete effort" points="${suite(pointsEntre(d.points, e.de_m, e.a_m))}"/>` : ''}
+      ${kms.map((k) => `<text x="${x(d0 + k * 1000)}" y="${PC.h - 6}" text-anchor="${x(d0 + k * 1000) > PC.l - 25 ? 'end' : 'middle'}">${k ? `${k} km` : '0'}</text>`).join('')}
+      <g id="curseurProfil"></g></svg>
+      <input type="range" min="${d0}" max="${d.points.at(-1)[0]}" step="10" value="${vueCarte.position ?? d0}" aria-label="Se déplacer le long de la sortie" style="left:${(PC.g / PC.l) * 100}%;right:${(PC.d / PC.l) * 100}%;width:${((PC.l - PC.g - PC.d) / PC.l) * 100}%"></div>
+    <p class="petit" id="texteProfil" style="margin:4px 0 6px">Glisse le doigt sur le profil${d.gps ? ' : le point se déplace sur la carte' : ''}.</p>
+    <div class="legende-pentes">${['m1', 'm2', 'm3', '0', 'd1', 'd2', 'd3'].map((k) => `<span class="pente-${k}">${PENTES[k]}</span>`).join('')}</div>`;
+  const curseur = $('#profilCarte input');
+  const suivre = () => {
+    if (vueCarte.position === null) return;
+    const p = pointA(d.points, vueCarte.position), cx = x(p[0]).toFixed(1);
+    $('#curseurProfil').innerHTML = `<line class="curseur" x1="${cx}" x2="${cx}" y1="4" y2="${sol}"/><circle cx="${cx}" cy="${y(p[1]).toFixed(1)}" r="5"/>`;
+    const texte = `Km ${nombre((p[0] - d0) / 1000, 1)} · ${nombre(Math.round(p[1]))} m d'altitude · pente ${nombre(Math.round(penteA(d.points, p[0])))} %`;
+    $('#texteProfil').textContent = texte;
+    curseur.setAttribute('aria-valuetext', texte);
+  };
+  curseur.oninput = () => { vueCarte.position = Number(curseur.value); suivre(); placerCurseur(); };
+  suivre();
+}
+
+function dessinerEfforts() {
+  const { d, mesure, duree } = vueCarte, zone = $('#effortsCarte');
+  const mesures = Object.keys(MESURES_CARTE).filter((m) => d.efforts?.[m]);
+  if (!mesures.length) { zone.innerHTML = '<p class="muted petit" style="margin:0">Pas de montée d\'au moins 20 m de dénivelé dans cette sortie.</p>'; return; }
+  const puce = (attribut, valeur, texte, actif) => `<button type="button" class="puce ${actif ? 'actif' : ''}" aria-pressed="${actif}" ${attribut}="${valeur}">${texte}</button>`;
+  const e = effortChoisi();
+  zone.innerHTML = `<h3 style="margin-bottom:8px">Meilleurs efforts en montée</h3>
+    ${mesures.length > 1 ? `<div class="puces compactes" style="margin-bottom:8px">${mesures.map((m) => puce('data-mesure-effort', m, MESURES_CARTE[m][0], m === mesure)).join('')}</div>` : ''}
+    <div class="puces defile">${puce('data-duree-effort', '', 'Toute la sortie', !e)}${Object.keys(d.efforts[mesure]).sort((a, b) => a - b).map((s) => puce('data-duree-effort', s, dureeEffort(Number(s)), s === duree)).join('')}</div>
+    <p class="petit" id="detailEffort" style="margin:8px 0 0">${e ? `<b>${esc(MESURES_CARTE[mesure][1](e))}</b> pendant ${dureeEffort(Number(duree))}, du km ${nombre((e.de_m - d.points[0][0]) / 1000, 2)} au km ${nombre((e.a_m - d.points[0][0]) / 1000, 2)}<br><span class="muted">${esc([`+${nombre(e.denivele_m)} m, pente ${nombre(e.pente, 1)} %`,
+    ...Object.entries(MESURES_CARTE).filter(([m]) => m !== mesure && e[m === 'vap' ? 'vap_min_km' : m]).map(([m, [nom, f]]) => (m === 'vam' ? `${nom} ${f(e)}` : f(e))),
+    e.fc ? `FC ${e.fc}${e.fc_max ? ` (max ${e.fc_max})` : ''}` : ''].filter(Boolean).join(' · '))}</span>` : '<span class="muted">Touche une durée pour voir où tu as tenu ton meilleur effort.</span>'}</p>`;
+}
+$('#effortsCarte').addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-mesure-effort], [data-duree-effort]');
+  if (!b || !vueCarte?.d) return;
+  if (b.dataset.mesureEffort) vueCarte.mesure = b.dataset.mesureEffort; else vueCarte.duree = b.dataset.dureeEffort || null;
+  if (!effortChoisi()) vueCarte.duree = null;
+  vueCarte.position = null;
+  dessinerProfil();
+  dessinerEfforts();
+  dessinerTrace(true);
+});
 
 // Forme du jour (Garmin, via le serveur) : lue une fois par jour, et relue (au plus toutes les 10 min) tant que le
 // sommeil ou la Body Battery manquent : la montre les envoie à Garmin Connect parfois bien après la VFC

@@ -28,6 +28,7 @@ from starlette.responses import JSONResponse, Response
 
 from donnees import Supabase
 from freins import Frein
+import carte
 import courbe
 import dfa
 import terrains
@@ -401,6 +402,40 @@ class Garmins:
             return {"gpx": trace_gps.gpx(trace_gps.alleger(points, pas_m), f"Garmin {ident}")}
         return trace_gps.resumer(points, pas_m)
 
+    def positions(self, uid: str, ident: str) -> list[list[float]]:
+        """Position GPS le long d'une sortie Garmin (carte.positions) : demandée à Garmin la première fois, puis
+        gardée à côté du profil dans le stockage privé (series/<uid>/<id>.gps.json.gz, effacé avec le compte)."""
+        if not ident.isdigit():
+            return []
+        try:
+            brut = self.base.lire_serie(uid, f"{ident}.gps")
+            if brut:
+                return json.loads(gzip.decompress(brut))
+        except Exception as e:
+            print(f"Lecture du tracé {ident} : {type(e).__name__} : {e}", flush=True)
+        details = self.appeler(uid, "get_activity_details", ident, 4000, 4000) or {}
+        trace = carte.positions(details)
+        if details.get("metricDescriptors"):  # une sortie sans GPS est gardée vide : on ne la redemande pas
+            try:
+                self.base.ecrire_serie(uid, f"{ident}.gps", gzip.compress(json.dumps(trace, separators=(",", ":")).encode()))
+            except Exception as e:
+                print(f"Copie du tracé {ident} : {type(e).__name__} : {e}", flush=True)
+        return trace
+
+    def carte(self, uid: str, id_activite: str, sport: str | None = None) -> dict[str, Any]:
+        """Carte et profil d'une sortie pour l'app. Le profil reste disponible si Garmin ne donne pas le tracé."""
+        ident = _ident(id_activite)
+        details, _ = self.details(uid, ident)
+        trace, manque = [], None
+        try:
+            trace = self.positions(uid, ident)
+        except ConnexionExpiree:
+            manque = "expire"
+        except Exception as e:
+            print(f"Tracé {ident} : {type(e).__name__} : {e}", flush=True)
+            manque = "garmin"
+        return {**carte.construire(details, trace, sport), **({"trace_manque": manque} if manque else {})}
+
     def courbe(self, uid: str, id_activite: str, de_min: float | None = None, a_min: float | None = None) -> dict[str, Any]:
         """Courbe d'une sortie (FC, allure ou vitesse, puissance, altitude), temps dans chaque zone de FC de
         l'athlète et kilomètres un par un, d'après le profil détaillé (copie gardée, sinon un appel à Garmin)."""
@@ -668,6 +703,11 @@ class Garmins:
                     return repondre({"erreur": "Activité inconnue"}, 400)
                 sport = "velo" if corps.get("sport") == "velo" else None
                 return repondre(await asyncio.to_thread(self.vap, uid, id_activite, sport))
+            if action == "carte":
+                ident = _ident(str(corps.get("id", "")))
+                if not re.fullmatch(r"[A-Za-z0-9-]{1,80}", ident):
+                    return repondre({"erreur": "Activité inconnue"}, 400)
+                return repondre(await asyncio.to_thread(self.carte, uid, ident, str(corps.get("sport") or "")))
             if action == "lot":
                 # Réservé aux comptes de la table admins : des milliers d'appels à Garmin depuis l'adresse du serveur
                 if not await asyncio.to_thread(self.base.est_admin, uid):
